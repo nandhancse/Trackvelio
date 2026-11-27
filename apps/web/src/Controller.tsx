@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowLeft, Camera, ChevronRight, CircleHelp, Flag, History, Timer } from 'lucide-react'
+import { ArrowLeft, Camera, ChevronRight, CircleHelp, Flag, History, Timer, X } from 'lucide-react'
 import { DISTANCES, formatElapsed, loadConfig, loadHistory, runnerPhoto, saveDemoData, simulateRunners, suggestedCrossings, validConfig } from './race'
 import type { RaceConfig, RaceRecord, Runner } from './race'
 
@@ -73,7 +73,7 @@ function Results({ runners, config, onOpen, completed = false, reviewOnly = fals
         <strong>{runner.number ? `#${runner.number}` : 'Unknown'}</strong>
         <strong className="numeric">{runner.finishMs === null ? '—' : formatElapsed(runner.finishMs)}</strong>
         <small>{runner.number ? 'Chest number' : `Temporary ID ${runner.id}`}{config.format === 'laps' ? ` · ${runner.laps}/${config.crossings} laps` : ''}</small>
-        <small>{runner.finishMs === null ? 'Finish pending' : 'Finish time'}</small>
+        <small>{runner.finishMs === null ? 'Finish pending' : 'Estimated finish'}</small>
       </span>
       {review && <small className="review-label"><CircleHelp size={14} aria-hidden="true" /> {review}</small>}
     </button>
@@ -90,6 +90,8 @@ function Results({ runners, config, onOpen, completed = false, reviewOnly = fals
           <img src={runnerPhoto(runner.photo)} alt="Illustrative runner snapshot" width="52" height="52" />
           <span className="runner-copy"><strong>{runner.number ? `#${runner.number}` : 'Unknown'}</strong>
             <small>{runner.number ? 'Chest number' : `Temporary ID ${runner.id}`}{config.format === 'laps' ? ` · ${runner.laps}/${config.crossings} laps` : ''}</small>
+            {config.format === 'laps' && <progress className="lap-progress" max={config.crossings} value={runner.laps}
+              aria-label={`Lap progress for ${runner.number ?? runner.id}`} />}
             {review && <small className="review-label"><CircleHelp aria-hidden="true" size={14} /> Review required</small>}
           </span>
         </span>
@@ -114,29 +116,33 @@ function Evidence({ runner, config, others, completed, onSave }: { runner: Runne
     if (number) { onSave(number); setStatus('Chest number saved.') }
   }
 
-  return <div className="evidence-grid">
-    <figure><img src={runnerPhoto(runner.photo)} alt="Illustrative runner evidence photograph" width="480" height="480" /><figcaption>Simulated snapshot · {runner.id}</figcaption></figure>
-    <div><h1 className="section-title" tabIndex={-1}>Finish evidence</h1>
-      <dl className="data-list">
-        <div><dt>Chest number</dt><dd>{runner.number ?? 'Unknown'}</dd></div>
-        <div><dt>Finishing position</dt><dd>{runner.rank ?? 'Pending'}</dd></div>
-        <div><dt>Estimated finish</dt><dd className="numeric">{runner.finishMs === null ? 'Pending' : formatElapsed(runner.finishMs)}</dd></div>
-        {config.format === 'laps' && <div><dt>Completed laps</dt><dd>{runner.laps} / {config.crossings}</dd></div>}
-        <div><dt>Replay</dt><dd>Unavailable for simulated evidence</dd></div>
-      </dl>
-      {review && <p className="review-label"><CircleHelp size={15} aria-hidden="true" /> Review required · {review}</p>}
-      <form className="correction-form" onSubmit={correct}>
-        <label className="number-field">Correct chest number<input inputMode="numeric" pattern="[0-9]+" maxLength={8} value={number}
-          onChange={event => { setNumber(event.target.value.replace(/\D/g, '')); setStatus('') }} /></label>
-        <button type="submit" className="button secondary" disabled={!number}>Save correction</button>
-        <p role="status">{status}</p>
-      </form>
+  return <section className="screen-enter" aria-labelledby="evidence-title">
+    <h1 className="section-title evidence-title" id="evidence-title" tabIndex={-1}>Finish evidence</h1>
+    <div className="evidence-grid">
+      <figure><img src={runnerPhoto(runner.photo)} alt="Full illustrative runner evidence photograph" /><figcaption>Simulated snapshot · {runner.id}</figcaption></figure>
+      <div>
+        <dl className="data-list">
+          <div><dt>Chest number</dt><dd>{runner.number ?? 'Unknown'}</dd></div>
+          <div><dt>Finishing position</dt><dd>{runner.rank ?? 'Pending'}</dd></div>
+          <div><dt>Estimated finish</dt><dd className="numeric">{runner.finishMs === null ? 'Pending' : formatElapsed(runner.finishMs)}</dd></div>
+          {config.format === 'laps' && <div><dt>Completed laps</dt><dd>{runner.laps} / {config.crossings}</dd></div>}
+          <div><dt>Replay</dt><dd>Unavailable for simulated evidence</dd></div>
+        </dl>
+        {review && <p className="review-label"><CircleHelp size={15} aria-hidden="true" /> Review required · {review}</p>}
+        <form className="correction-form" onSubmit={correct}>
+          <label className="number-field">Correct chest number<input inputMode="numeric" pattern="[0-9]+" maxLength={8} value={number}
+            onChange={event => { setNumber(event.target.value.replace(/\D/g, '')); setStatus('') }} /></label>
+          <button type="submit" className="button secondary" disabled={!number}>Save correction</button>
+          <p role="status">{status}</p>
+        </form>
+      </div>
     </div>
-  </div>
+  </section>
 }
 
 export function Controller({ onExit }: { onExit: () => void }) {
   const main = useRef<HTMLElement>(null)
+  const connectionDialog = useRef<HTMLDialogElement>(null)
   const [config, setConfig] = useState(loadConfig)
   const [history, setHistory] = useState(loadHistory)
   const [page, setPage] = useState<Page>({ kind: 'race' })
@@ -207,9 +213,20 @@ export function Controller({ onExit }: { onExit: () => void }) {
   return <div className="controller-view">
     <header className="controller-header shell">
       <button className="wordmark" onClick={() => navigate({ kind: 'race' })} aria-label="TrackVelio current race">TRACKVELIO.</button>
-      <div className="controller-nav"><span className="connected-label"><span className="status-dot" /> Camera connected</span>
+      <div className="controller-nav"><button className="connected-label" aria-haspopup="dialog" onClick={() => connectionDialog.current?.showModal()}>
+        <span className="status-dot" aria-hidden="true" /> Camera connected</button>
         <button className="history-link" onClick={() => navigate({ kind: 'history' })}><History size={17} aria-hidden="true" /> History</button></div>
     </header>
+    <dialog className="connect-dialog" ref={connectionDialog} aria-labelledby="connection-settings-title"
+      onClick={event => { if (event.currentTarget === event.target) event.currentTarget.close() }}>
+      <div className="dialog-content">
+        <button className="icon-button dialog-close" aria-label="Close device settings" onClick={() => connectionDialog.current?.close()}><X size={23} aria-hidden="true" /></button>
+        <h2 className="section-title" id="connection-settings-title">Device settings</h2>
+        <p className="connection-status">Camera connected · simulated session</p>
+        <p className="device-detail">{calibrated ? 'Camera ready' : 'Calibration required'}. {active ? 'End the race before disconnecting.' : 'Connection stays active between races.'}</p>
+        <button className="button secondary wide" disabled={active} onClick={onExit}>Disconnect camera</button>
+      </div>
+    </dialog>
     <main className="controller-main shell" ref={main}>
       <div className="controller-top">
         {page.kind === 'race' ? <><span className="eyebrow">Race simulation</span>
@@ -233,7 +250,7 @@ export function Controller({ onExit }: { onExit: () => void }) {
               <span className="camera-state"><Camera size={16} aria-hidden="true" /> {calibrated ? 'Camera ready' : 'Calibration required'}</span></div>
             <p className="race-event"><strong className="numeric">{config.distance > 0 ? `${config.distance} m` : 'Set distance'}</strong>
               <span>{config.format === 'laps' ? `Lap race · ${config.crossings} crossings` : 'Single finish'}</span></p>
-            <div className="race-actions">
+            <div className="race-actions" key={active ? 'active' : calibrated ? 'ready' : 'calibrate'}>
               {active ? <button className="race-command" onClick={end}>End Race</button> : <>
                 {!calibrated && <button className="race-command" onClick={() => setCalibrated(true)}>Simulate calibration</button>}
                 <button className="race-command" onClick={start} disabled={!calibrated || !setupValid}>Start Race</button>
@@ -251,7 +268,7 @@ export function Controller({ onExit }: { onExit: () => void }) {
         </section>}
       </>}
 
-      {page.kind === 'history' && <section><h1 className="section-title" tabIndex={-1}>Race history</h1>
+      {page.kind === 'history' && <section className="screen-enter"><h1 className="section-title" tabIndex={-1}>Race history</h1>
         {history.length === 0 ? <p className="empty-state">Completed races will appear here.</p> : <ul className="history-list">{history.map(race => <li key={race.id}>
           <button onClick={() => showResults(race.id, true)}>
             <span><strong>Race {String(race.sequence).padStart(2, '0')}</strong><small>{new Date(race.date).toLocaleString()}</small></span>

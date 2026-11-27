@@ -36,8 +36,8 @@ export function Landing({ onConnect }: { onConnect: () => void }) {
       <section id="how" className="landing-section" aria-labelledby="how-title">
         <h2 className="section-title" id="how-title">How it works</h2>
         <ol className="steps">
-          {steps.map(({ title, text, Icon }, index) => <li key={title}>
-            <div className="step-meta"><span className="eyebrow">0{index + 1}</span><Icon size={22} strokeWidth={1.5} aria-hidden="true" /></div>
+          {steps.map(({ title, text, Icon }) => <li key={title}>
+            <div className="step-meta"><Icon size={22} strokeWidth={1.5} aria-hidden="true" /></div>
             <h3>{title}</h3><p>{text}</p>
           </li>)}
         </ol>
