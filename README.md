@@ -16,11 +16,13 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open `http://127.0.0.1:5173`. Open `http://127.0.0.1:5173/?connect=1` to go directly to the connection modal. Enter demo code **482731** or use **QR pairing → Simulate camera scan**. In the controller, simulate calibration and choose a race. **Start Race** stays on the dashboard. **End Race** saves the race to **History** and opens its results and snapshots. `npm.cmd run build` checks TypeScript and emits the static build.
+Open `http://127.0.0.1:5173`. Open `http://127.0.0.1:5173/?connect=1` to go directly to the connection modal. Use **Type Code** with **482731**, or choose **Scan QR Code** and **Simulate camera scan**. In the controller, simulate calibration and choose a race. **Start Race** stays on the dashboard. **End Race** opens the results and snapshots and saves them to **History**. The Vite development server enables demo pairing. The static build emitted by `npm.cmd run build` shows that device pairing is unavailable.
 
 ## Android preview
 
 Open `apps/android` in Android Studio and run the `app` configuration on a physical Android 7.0+ device with USB debugging enabled. Select **Camera** or **Race Controller** on launch. In Camera mode, use **Simulate controller connection** to open calibration. In Race Controller mode, use **482731** or **Scan QR Code → Simulate scan**. See the [Android instructions](apps/android/README.md) for the build command, APK path, and local web link on a phone.
+
+See the [frontend review](docs/frontend-design.md) and [screen comparisons](docs/ui-review/README.md).
 
 | Location | Purpose |
 | --- | --- |
