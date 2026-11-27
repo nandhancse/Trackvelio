@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { Keyboard, QrCode, X } from 'lucide-react'
 import { DEMO_CODE } from './race'
 
@@ -59,6 +60,11 @@ export function ConnectDialog({ onClose, onConnected, reconnecting }: {
     if (code.length === 6 && status !== 'pending') connect(code === DEMO_CODE)
   }
 
+  function openCode() {
+    flushSync(() => { setMode('code'); setStatus('idle') })
+    input.current?.focus()
+  }
+
   return <dialog className="connect-dialog" ref={dialog} aria-labelledby="connect-title"
     onCancel={event => { event.preventDefault(); close() }}
     onClick={event => { if (event.target === dialog.current) close() }}>
@@ -68,7 +74,7 @@ export function ConnectDialog({ onClose, onConnected, reconnecting }: {
       <h2 className="section-title" id="connect-title">Connect camera</h2>
       {!demo ? <p className="connection-status" role="status">Device pairing is unavailable in this build.</p> : <>
         <div className="segmented" role="group" aria-label="Connection method">
-          <button aria-pressed={mode === 'code'} disabled={status === 'pending'} onClick={() => { setMode('code'); setStatus('idle'); input.current?.focus() }}><Keyboard size={17} aria-hidden="true" /> Type Code</button>
+          <button aria-pressed={mode === 'code'} disabled={status === 'pending'} onClick={openCode}><Keyboard size={17} aria-hidden="true" /> Type Code</button>
           <button aria-pressed={mode === 'qr'} disabled={status === 'pending'} onClick={() => { setMode('qr'); setStatus('idle') }}><QrCode size={17} aria-hidden="true" /> Scan QR Code</button>
         </div>
         {mode === 'code' ? <form onSubmit={onSubmit} className="connection-form" key="code">
