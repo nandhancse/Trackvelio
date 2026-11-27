@@ -19,3 +19,24 @@ The browser captures use the existing demo data. The landing page is shown at 12
 Checked Chromium at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px. Exercised code focus, complete paste with a leading zero, incomplete and invalid codes, confirmation and dismissal, QR pairing, calibration, sprint and lap setups, race start and finish, full evidence and corrections, history, empty results, and disconnect and reconnect. The release preview displayed the unavailable state.
 
 Open the local development preview at [TrackVelio](http://127.0.0.1:5173/) or go straight to [Connect camera](http://127.0.0.1:5173/?connect=1). Use demo code **482731**.
+
+## Android screen comparison
+
+Captured on an Android 36 emulator at 360 dp wide. The original app opened saved snapshots from History. The updated app opens them directly when the teacher ends the race.
+
+| Screen | Before | After |
+| --- | --- | --- |
+| Role selection | [Before](android/before/01-roles.png) | [After](android/after/01-roles.png) |
+| Camera session | [Before](android/before/02-camera-session.png) | [After](android/after/02-camera-session.png) |
+| Finish-line calibration | [Before](android/before/03-calibration.png) | [After](android/after/03-calibration.png) |
+| Manual code entry | [Before](android/before/06-controller-code.png) | [After](android/after/06-controller-code.png) |
+| Controller QR scanner | [Before](android/before/07-controller-scanner.png) | [After](android/after/07-controller-scanner.png) |
+| Dashboard ready to start | [Before](android/before/08-dashboard-ready.png) | [After](android/after/08-dashboard-ready.png) |
+| Live lap race | [Before](android/before/09-dashboard-live.png) | [After](android/after/09-dashboard-live.png) |
+| Finish results and snapshots | [Before](android/before/10-finish-results.png) | [After](android/after/10-finish-results.png) |
+| Full evidence | [Before](android/before/11-full-evidence.png) | [After](android/after/11-full-evidence.png) |
+| Race history | [Before](android/before/12-history.png) | [After](android/after/12-history.png) |
+
+See the updated [camera standby](android/after/04-camera-standby.png), [active monitoring](android/after/05-camera-monitoring.png), [device settings](android/after/13-device-settings.png), and [disconnected](android/after/14-disconnected.png) screens.
+
+Android debug and release builds passed, and lint reported zero errors. On the emulator, the preview copied the web link, opened the share chooser, ran through calibration, opened the numeric keyboard automatically, rejected an invalid code, completed a lap race, saved an evidence correction, and kept the race in history after a QR reconnect.
