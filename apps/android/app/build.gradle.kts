@@ -20,6 +20,10 @@ android {
             .get()
         val quotedUrl = controllerUrl.replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "CONTROLLER_URL", "\"$quotedUrl\"")
+
+        val apiUrl = providers.gradleProperty("trackvelio.apiUrl").orElse("").get()
+        val quotedApiUrl = apiUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "PAIRING_API_URL", "\"$quotedApiUrl\"")
     }
 
     compileOptions {

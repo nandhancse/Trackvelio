@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,41 +42,61 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun CameraPairing(connected: Boolean, onConnected: () -> Unit) {
+internal fun CameraPairing(pairing: PairingState, connected: Boolean, onNewSession: () -> Unit, onConnected: () -> Unit) {
     val context = LocalContext.current
     var feedback by remember { mutableStateOf("") }
     var scan by rememberSaveable { mutableStateOf(false) }
-    var pending by remember { mutableStateOf(false) }
-    val link = BuildConfig.CONTROLLER_URL
+    var demoPending by remember { mutableStateOf(false) }
+    val real = PairingApi.configured
+    val session = pairing.camera
+    val pending = if (real) pairing.working else demoPending
+    val code = if (real) session?.connectionCode else DemoCode
+    val link = if (real) BuildConfig.CONTROLLER_URL else
+        Uri.parse(BuildConfig.CONTROLLER_URL).buildUpon().appendQueryParameter("demo", "1").build().toString()
 
-    if (!BuildConfig.DEBUG) {
+    if (!real && !BuildConfig.DEBUG) {
         Heading("Connect a controller")
         PairingStatus("Device pairing is unavailable in this build.")
         return
     }
-    LaunchedEffect(pending) {
-        if (pending) {
+    LaunchedEffect(Unit) {
+        if (real && session == null && pairing.error == null) pairing.createCamera()
+    }
+    LaunchedEffect(session?.status) {
+        if (real && session?.status == "paired" && !connected) onConnected()
+    }
+    LaunchedEffect(demoPending) {
+        if (!real && demoPending) {
             delay(650)
-            pending = false
+            demoPending = false
             onConnected()
         }
     }
-    Eyebrow("CAMERA MODE · SIMULATED SESSION")
+    Eyebrow(if (real) "CAMERA MODE" else "CAMERA MODE · SIMULATED SESSION")
     Heading("Connect a controller")
     Text("Open Race Controller on another phone, or open the Admin Panel link in a browser.")
-    PairingStatus(when {
+    PairingStatus(if (real) when {
+        pending -> "Contacting the pairing service…"
+        pairing.error != null -> pairing.error.orEmpty()
+        session?.status == "paired" -> "Controller paired"
+        session?.status == "expired" -> "This code expired. Create a new code."
+        else -> "Waiting for connection"
+    } else when {
         pending -> "Connecting… Waiting for simulated controller confirmation."
         connected -> "Controller connected · simulated"
         else -> "Waiting for connection"
     })
-    Column(Modifier.fillMaxWidth().background(Color.White, Corners.Panel).padding(Space.Large),
+    if (code != null) Column(Modifier.fillMaxWidth().background(Color.White, Corners.Panel).padding(Space.Large),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.Small)) {
         Eyebrow("CONNECTION CODE")
-        Text(DemoCode, color = Ink, fontFamily = FontFamily.Monospace, fontSize = 35.sp, letterSpacing = 4.sp,
+        Text(code, color = Ink, fontFamily = FontFamily.Monospace, fontSize = 35.sp, letterSpacing = 4.sp,
             fontWeight = FontWeight.Bold)
-        Image(painterResource(R.drawable.camera_demo_qr), "Demo QR code for the native Race Controller",
-            Modifier.size(152.dp).clip(Corners.Card), contentScale = ContentScale.Fit)
-        Text("Scan with the native Race Controller app.", color = Muted)
+        if (real) Text("Enter this code on the teacher’s device within five minutes.", color = Muted)
+        else {
+            Image(painterResource(R.drawable.camera_demo_qr), "Demo QR code for the native Race Controller",
+                Modifier.size(152.dp).clip(Corners.Card), contentScale = ContentScale.Fit)
+            Text("Scan with the native Race Controller app.", color = Muted)
+        }
     }
     Text("Web controller link", fontWeight = FontWeight.Bold)
     Text(link, color = Muted)
@@ -91,53 +112,66 @@ internal fun CameraPairing(connected: Boolean, onConnected: () -> Unit) {
         }, Modifier.weight(1f), primary = false)
     }
     if (feedback.isNotEmpty()) PairingStatus(feedback)
-    Action("Scan browser QR", { scan = true }, primary = false, enabled = !pending)
-    Action(if (connected) "Open calibration" else "Simulate controller connection",
-        { if (connected) onConnected() else pending = true }, enabled = !pending)
-    if (scan) SimulateScan("Scan browser QR", "The Camera app scans the QR shown on the web Admin Panel.",
-        onCancel = { scan = false }, onConfirm = { scan = false; pending = true })
+    if (real) {
+        if (session?.status == "waiting") Action("Check connection", pairing::refreshCamera, enabled = !pending)
+        if (session?.status != "waiting" || pairing.error != null) {
+            Action("Create new code", { onNewSession(); pairing.createCamera() }, enabled = !pending)
+        }
+        if (session?.status == "paired") Action("Open calibration preview", onConnected, primary = false)
+    } else {
+        Action("Scan browser QR", { scan = true }, primary = false, enabled = !pending)
+        Action(if (connected) "Open calibration" else "Simulate controller connection",
+            { if (connected) onConnected() else demoPending = true }, enabled = !pending)
+        if (scan) SimulateScan("Scan browser QR", "The Camera app scans the QR shown on the web Admin Panel.",
+            onCancel = { scan = false }, onConfirm = { scan = false; demoPending = true })
+    }
 }
 
 @Composable
-internal fun ControllerPairing(reconnecting: Boolean, onConnected: () -> Unit) {
+internal fun ControllerPairing(pairing: PairingState, reconnecting: Boolean, onConnected: () -> Unit) {
     var code by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var pending by remember { mutableStateOf<Boolean?>(null) }
+    var demoAttempt by remember { mutableStateOf<Boolean?>(null) }
     var failed by rememberSaveable { mutableStateOf(false) }
     var scan by rememberSaveable { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val real = PairingApi.configured
+    val pending = if (real) pairing.working else demoAttempt != null
 
-    if (!BuildConfig.DEBUG) {
+    if (!real && !BuildConfig.DEBUG) {
         Heading("Connect camera")
         PairingStatus("Device pairing is unavailable in this build.")
         return
     }
     LaunchedEffect(Unit) {
-        if (!scan) {
+        if (!scan && !pending) {
             withFrameNanos {}
             focus.requestFocus()
             keyboard?.show()
         }
     }
-    LaunchedEffect(pending) {
-        val valid = pending ?: return@LaunchedEffect
+    LaunchedEffect(pairing.controller) {
+        if (real && pairing.controller != null) onConnected()
+    }
+    LaunchedEffect(demoAttempt) {
+        val valid = demoAttempt ?: return@LaunchedEffect
         keyboard?.hide()
         delay(650)
-        pending = null
+        demoAttempt = null
         if (valid) onConnected() else failed = true
     }
 
-    Eyebrow("RACE CONTROLLER · SIMULATED PAIRING")
+    Eyebrow(if (real) "RACE CONTROLLER" else "RACE CONTROLLER · SIMULATED PAIRING")
     Heading("Connect camera")
     Row(horizontalArrangement = Arrangement.spacedBy(Space.Small)) {
         Action("Type Code", { focus.requestFocus(); keyboard?.show() },
-            Modifier.weight(1f).semantics { selected = !scan }, enabled = pending == null)
+            Modifier.weight(1f).semantics { selected = !scan }, enabled = !pending)
         Action("Scan QR Code", { keyboard?.hide(); scan = true },
-            Modifier.weight(1f).semantics { selected = scan }, enabled = pending == null, primary = false)
+            Modifier.weight(1f).semantics { selected = scan }, enabled = !pending, primary = false)
     }
-    Text("Enter the six-digit code from the Camera app. Demo code $DemoCode.", color = Muted)
+    Text("Enter the six-digit code from the Camera app." + if (real) "" else " Demo code $DemoCode.", color = Muted)
     Text("Six-digit connection code", fontWeight = FontWeight.Bold)
-    ConnectionCode(code, focus, pending == null, failed) { value ->
+    ConnectionCode(code, focus, !pending, if (real) pairing.error != null else failed) { value ->
         val inserted = value.text.substring(code.selection.min.coerceAtMost(value.selection.end), value.selection.end)
             .filter { it in '0'..'9' }
         val digits = value.text.filter { it in '0'..'9' }.take(6)
@@ -145,19 +179,30 @@ internal fun ControllerPairing(reconnecting: Boolean, onConnected: () -> Unit) {
         else if (digits == value.text) value
         else TextFieldValue(digits, TextRange(value.text.take(value.selection.end).count { it in '0'..'9' }.coerceAtMost(digits.length)))
         failed = false
+        if (real) pairing.clearError()
     }
-    Action(if (pending == null) "Connect" else "Confirming…", {
-        if (pending == null) pending = code.text == DemoCode
-    }, enabled = pending == null && code.text.length == 6)
+    Action(if (pending) "Confirming…" else "Connect", {
+        if (!pending) {
+            keyboard?.hide()
+            if (real) pairing.pair(code.text) else demoAttempt = code.text == DemoCode
+        }
+    }, enabled = !pending && code.text.length == 6)
     PairingStatus(when {
-        pending != null -> (if (reconnecting) "Reconnecting…" else "Connecting…") + " Waiting for simulated camera confirmation."
+        pending -> if (real) "Checking the session code…" else
+            (if (reconnecting) "Reconnecting…" else "Connecting…") + " Waiting for simulated camera confirmation."
+        real && pairing.error != null -> pairing.error.orEmpty()
         failed -> "Connection failed. Check the six digits and try again."
         code.text.length in 1..5 -> "Enter all six digits."
-        reconnecting -> "Disconnected · ready to reconnect"
+        reconnecting -> if (real) "Ask Camera mode for a new code to pair again." else "Disconnected · ready to reconnect"
         else -> "Waiting for connection"
     })
-    if (scan) SimulateScan("Scan QR Code", "The Race Controller scans the QR displayed on the Camera phone.",
-        onCancel = { scan = false }, onConfirm = { scan = false; pending = true })
+    if (scan) {
+        if (real) AlertDialog(onDismissRequest = { scan = false }, shape = Corners.Dialog,
+            title = { Text("Scan QR Code") }, text = { Text("QR pairing is coming later. Choose Type Code to connect.") },
+            confirmButton = { TextButton(onClick = { scan = false }) { Text("Close") } })
+        else SimulateScan("Scan QR Code", "The Race Controller scans the QR displayed on the Camera phone.",
+            onCancel = { scan = false }, onConfirm = { scan = false; demoAttempt = true })
+    }
 }
 
 @Composable
@@ -207,8 +252,9 @@ private fun SimulateScan(title: String, directions: String, onCancel: () -> Unit
 @Composable
 internal fun CameraCalibration(
     line: Float, ready: Boolean, recording: Boolean, onLine: (Float) -> Unit, onConfirm: () -> Unit, onRecording: () -> Unit,
+    realPairing: Boolean,
 ) {
-    Eyebrow("CAMERA MODE · SIMULATED CONNECTION")
+    Eyebrow(if (realPairing) "CAMERA MODE · CALIBRATION PREVIEW" else "CAMERA MODE · SIMULATED CONNECTION")
     Heading(if (recording) "Monitoring race" else if (ready) "Camera standby" else "Calibrate finish line")
     Text(if (recording) "Keep the camera fixed until the race ends." else if (ready) "Finish line set. Waiting for the next race."
         else "Secure the phone on an elevated stand. Keep the finish line and all lanes visible.")

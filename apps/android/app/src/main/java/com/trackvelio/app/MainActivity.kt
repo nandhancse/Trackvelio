@@ -40,14 +40,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val race = ViewModelProvider(this)[RaceDemo::class.java]
-        setContent { MaterialTheme(colorScheme = TrackPalette, shapes = TrackShapes) { TrackVelio(race) } }
+        val pairing = ViewModelProvider(this)[PairingState::class.java]
+        setContent { MaterialTheme(colorScheme = TrackPalette, shapes = TrackShapes) { TrackVelio(race, pairing) } }
     }
 }
 
 private enum class Screen { Roles, CameraPair, Calibration, ControllerPair, Race, History, Saved, Evidence }
 
 @Composable
-private fun TrackVelio(race: RaceDemo) {
+private fun TrackVelio(race: RaceDemo, pairing: PairingState) {
     var screen by rememberSaveable { mutableStateOf(Screen.Roles) }
     var savedSequence by rememberSaveable { mutableStateOf<Int?>(null) }
     var fromHistory by rememberSaveable { mutableStateOf(false) }
@@ -62,6 +63,15 @@ private fun TrackVelio(race: RaceDemo) {
     var elapsed by remember { mutableLongStateOf(0L) }
     val start = race.startedAt
     val active = start != null
+    val real = PairingApi.configured
+    val visibleScreen = if (real) when (screen) {
+        Screen.Race, Screen.History, Screen.Saved, Screen.Evidence ->
+            if (pairing.controller != null) screen else Screen.ControllerPair
+        Screen.Calibration -> if (pairing.camera?.status == "paired") screen else Screen.CameraPair
+        else -> screen
+    } else screen
+    val pairingBusy = real && pairing.working &&
+        (visibleScreen == Screen.CameraPair || visibleScreen == Screen.ControllerPair)
 
     LaunchedEffect(start) {
         elapsed = 0
@@ -72,7 +82,9 @@ private fun TrackVelio(race: RaceDemo) {
     }
 
     fun back() {
-        screen = when (screen) {
+        if (pairingBusy) return
+        pairing.clearError()
+        screen = when (visibleScreen) {
             Screen.Roles -> Screen.Roles
             Screen.CameraPair, Screen.ControllerPair -> Screen.Roles
             Screen.Calibration -> Screen.CameraPair
@@ -83,44 +95,59 @@ private fun TrackVelio(race: RaceDemo) {
         }
     }
 
-    BackHandler(enabled = screen != Screen.Roles) { back() }
+    BackHandler(enabled = visibleScreen != Screen.Roles) { back() }
     Surface(color = Paper, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = Space.Large).heightIn(min = 64.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Small)) {
-                    if (screen != Screen.Roles && (screen != Screen.Race || !active)) {
+                    if (visibleScreen != Screen.Roles && (visibleScreen != Screen.Race || !active)) {
                         TextButton(onClick = ::back, modifier = Modifier.heightIn(min = Target), shape = Corners.Control,
+                            enabled = !pairingBusy,
                             contentPadding = PaddingValues(horizontal = Space.Small)) { Text("Back") }
                     }
                     Column(Modifier.weight(1f)) {
                         Wordmark()
                     }
-                    if (screen == Screen.Race) TextButton(onClick = { screen = Screen.History },
+                    if (visibleScreen == Screen.Race) TextButton(onClick = { screen = Screen.History },
                         modifier = Modifier.heightIn(min = Target), shape = Corners.Control) { Text("History") }
                 }
                 HorizontalDivider(color = Line)
-                key(screen) {
+                key(visibleScreen) {
                     val appearance = remember { Animatable(0f) }
                     LaunchedEffect(Unit) { appearance.animateTo(1f, tween(MotionMillis)) }
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                         .graphicsLayer { alpha = appearance.value }
-                        .padding(horizontal = Space.Large, vertical = if (screen == Screen.Roles) Space.Section else Space.ExtraLarge),
+                        .padding(horizontal = Space.Large, vertical = if (visibleScreen == Screen.Roles) Space.Section else Space.ExtraLarge),
                         verticalArrangement = Arrangement.spacedBy(Space.Large)) {
-                        when (screen) {
+                        when (visibleScreen) {
                             Screen.Roles -> RoleSelection(
-                                onCamera = { screen = if (BuildConfig.DEBUG && cameraConnected) Screen.Calibration else Screen.CameraPair },
-                                onController = { screen = if (BuildConfig.DEBUG && controllerConnected) Screen.Race else Screen.ControllerPair },
+                                onCamera = {
+                                    val confirmed = if (real) pairing.camera?.status == "paired" else BuildConfig.DEBUG && cameraConnected
+                                    screen = if (confirmed) Screen.Calibration else Screen.CameraPair
+                                },
+                                onController = {
+                                    val confirmed = if (real) pairing.controller != null else BuildConfig.DEBUG && controllerConnected
+                                    screen = if (confirmed) Screen.Race else Screen.ControllerPair
+                                },
                             )
-                            Screen.CameraPair -> CameraPairing(cameraConnected) { cameraConnected = true; screen = Screen.Calibration }
-                            Screen.Calibration -> CameraCalibration(line, cameraReady, recording,
-                                onLine = { line = it; cameraReady = false }, onConfirm = { cameraReady = true },
-                                onRecording = { recording = !recording },
-                            )
-                            Screen.ControllerPair -> ControllerPairing(controllerDisconnected) {
+                            Screen.CameraPair -> CameraPairing(pairing, cameraConnected, onNewSession = {
+                                cameraConnected = false; cameraReady = false; recording = false
+                            }) { cameraConnected = true; screen = Screen.Calibration }
+                            Screen.Calibration -> {
+                                CameraCalibration(line, cameraReady, recording,
+                                    onLine = { line = it; cameraReady = false }, onConfirm = { cameraReady = true },
+                                    onRecording = { recording = !recording }, realPairing = real,
+                                )
+                                if (BuildConfig.DEBUG && real) pairing.camera?.let { NativeEvidenceSimulation(it) }
+                            }
+                            Screen.ControllerPair -> ControllerPairing(pairing, controllerDisconnected) {
                                 controllerConnected = true; controllerDisconnected = false; screen = Screen.Race
                             }
-                            Screen.Race -> RaceScreen(race, elapsed, onDevices = { deviceSettings = true }, onEnd = {
+                            Screen.Race -> RaceScreen(race, elapsed, realPairing = real, onDevices = {
+                                deviceSettings = true
+                                if (real) pairing.verifyController()
+                            }, onEnd = {
                                 race.end()
                                 race.lastRace?.let {
                                     savedSequence = it.sequence; fromHistory = false; screen = Screen.Saved
@@ -149,16 +176,24 @@ private fun TrackVelio(race: RaceDemo) {
             }
         }
     }
-    if (deviceSettings) AlertDialog(
+    if (deviceSettings && visibleScreen == Screen.Race) AlertDialog(
         onDismissRequest = { deviceSettings = false }, shape = Corners.Dialog,
         title = { Text("Device settings") },
-        text = { Text("Camera connected · simulated session\n\n" +
+        text = { Text(if (real) when {
+            pairing.working -> "Checking camera pairing…"
+            pairing.error != null -> pairing.error.orEmpty()
+            pairing.verified -> "Camera pairing verified. Race controls are a simulation."
+            else -> "Camera paired. Race controls are a simulation."
+        } else "Camera connected · simulated session\n\n" +
             if (active) "End the race before disconnecting." else "Connection stays active between races.") },
         confirmButton = {
             TextButton(onClick = {
                 deviceSettings = false; controllerConnected = false; controllerDisconnected = true
+                if (real) pairing.leaveController()
                 race.calibrated = false; screen = Screen.ControllerPair
-            }, enabled = !active, modifier = Modifier.heightIn(min = Target)) { Text("Disconnect") }
+            }, enabled = !active && (!real || !pairing.working), modifier = Modifier.heightIn(min = Target)) {
+                Text(if (real) "Leave session" else "Disconnect")
+            }
         },
         dismissButton = {
             TextButton(onClick = { deviceSettings = false }, modifier = Modifier.heightIn(min = Target)) { Text("Close") }

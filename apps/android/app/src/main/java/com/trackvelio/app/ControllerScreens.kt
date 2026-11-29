@@ -28,14 +28,16 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-internal fun RaceScreen(race: RaceDemo, elapsed: Long, onDevices: () -> Unit, onEnd: () -> Unit, onRunner: (String) -> Unit) {
+internal fun RaceScreen(race: RaceDemo, elapsed: Long, realPairing: Boolean, onDevices: () -> Unit, onEnd: () -> Unit, onRunner: (String) -> Unit) {
     val active = race.startedAt != null
     val results = if (active) race.runners(elapsed) else emptyList()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
         Eyebrow("RACE SIMULATION")
         TextButton(onClick = onDevices, modifier = Modifier.heightIn(min = Target), shape = Corners.Control,
-            contentPadding = PaddingValues(horizontal = Space.Small)) { Text("Camera connected", fontWeight = FontWeight.Bold) }
+            contentPadding = PaddingValues(horizontal = Space.Small)) {
+            Text(if (realPairing) "Camera paired" else "Camera connected", fontWeight = FontWeight.Bold)
+        }
     }
     Heading("Race controller")
     Column(Modifier.fillMaxWidth().background(Ink, Corners.Panel).padding(Space.Large),
