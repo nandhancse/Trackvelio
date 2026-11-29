@@ -1,23 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, Camera, ChevronRight, CircleHelp, Flag, History, Timer, X } from 'lucide-react'
+import type { PairedSession } from './pairing'
+import { SessionDevices } from './SessionDevices'
+import { LiveRace } from './LiveRace'
+import { useSessionSocket } from './useSessionSocket'
 import { DISTANCES, formatElapsed, loadConfig, loadHistory, runnerPhoto, saveDemoData, simulateRunners, suggestedCrossings, validConfig } from './race'
 import type { RaceConfig, RaceRecord, Runner } from './race'
 
 type SavedPage = { kind: 'saved'; id: string; fromHistory?: boolean }
 type Page = { kind: 'race' } | { kind: 'history' } | SavedPage | { kind: 'evidence'; id: string; backTo?: SavedPage }
 
-function ConfigFields({ config, onChange }: { config: RaceConfig; onChange: (value: RaceConfig) => void }) {
+function ConfigFields({ config, onChange, manualCrossings = false }: {
+  config: RaceConfig; onChange: (value: RaceConfig) => void; manualCrossings?: boolean
+}) {
   const [custom, setCustom] = useState(() => !DISTANCES.some(distance => distance === config.distance))
 
   function changeCourse(distance: number, trackLength: number) {
-    onChange({ ...config, distance, trackLength, crossings: suggestedCrossings(distance, trackLength) })
+    onChange({ ...config, distance, trackLength,
+      crossings: manualCrossings ? config.crossings : suggestedCrossings(distance, trackLength) })
   }
 
   return <div className="config-fields">
     <fieldset><legend>Event format</legend><div className="race-format-options">
       <button type="button" aria-pressed={config.format === 'single'} onClick={() => onChange({ ...config, format: 'single' })}>Single finish</button>
-      <button type="button" aria-pressed={config.format === 'laps'} onClick={() => onChange({ ...config, format: 'laps', crossings: suggestedCrossings(config.distance, config.trackLength) })}>Lap race</button>
+      <button type="button" aria-pressed={config.format === 'laps'} onClick={() => onChange({ ...config, format: 'laps',
+        crossings: manualCrossings ? config.crossings : suggestedCrossings(config.distance, config.trackLength) })}>Lap race</button>
     </div></fieldset>
     <fieldset><legend>Race distance</legend><div className="distance-grid">
       {DISTANCES.map(distance => <button type="button" key={distance} aria-pressed={!custom && config.distance === distance}
@@ -33,6 +41,14 @@ function ConfigFields({ config, onChange }: { config: RaceConfig; onChange: (val
         <label className="number-field">Required crossings<input type="number" min="1" step="1" value={config.crossings || ''}
           onChange={event => onChange({ ...config, crossings: event.currentTarget.valueAsNumber || 0 })} /></label>
       </div>
+      {manualCrossings && <label className="number-field">Distance to first counted crossing (m, optional)
+        <input type="number" min="1" max={config.trackLength || undefined} step="1" value={config.firstCrossing || ''}
+          onChange={event => onChange({ ...config, firstCrossing: event.currentTarget.valueAsNumber || 0 })} />
+      </label>}
+      {manualCrossings && <label className="number-field">Minimum return interval (seconds)
+        <input type="number" min="0" max="600" step="1" value={(config.minLapIntervalMs ?? 2000) / 1000}
+          onChange={event => onChange({ ...config, minLapIntervalMs: Math.round((event.currentTarget.valueAsNumber || 0) * 1000) })} />
+      </label>}
       <p className="field-note">Count finish-line crossings after departure. Adjust for a staggered start or a partial first lap.</p>
     </>}
   </div>
@@ -140,9 +156,14 @@ function Evidence({ runner, config, others, completed, onSave }: { runner: Runne
   </section>
 }
 
-export function Controller({ onExit }: { onExit: () => void }) {
+export function Controller({ onExit, pairing }: { onExit: () => void; pairing?: PairedSession }) {
   const main = useRef<HTMLElement>(null)
   const connectionDialog = useRef<HTMLDialogElement>(null)
+  const realtime = useSessionSocket(pairing ? {
+    sessionId: pairing.sessionId, deviceId: pairing.device.device_id, token: pairing.controllerToken, role: 'CONTROLLER',
+  } : null)
+  const cameraCount = realtime.status === 'online'
+    ? realtime.devices.filter(device => device.role === 'CAMERA' && device.connection_status === 'online').length : 0
   const [config, setConfig] = useState(loadConfig)
   const [history, setHistory] = useState(loadHistory)
   const [page, setPage] = useState<Page>({ kind: 'race' })
@@ -162,7 +183,7 @@ export function Controller({ onExit }: { onExit: () => void }) {
     return () => window.clearInterval(interval)
   }, [startedAt])
 
-  useEffect(() => { setStorageError(!saveDemoData(history, config)) }, [history, config])
+  useEffect(() => { if (!pairing) setStorageError(!saveDemoData(history, config)) }, [history, config, pairing])
   useEffect(() => { main.current?.querySelector('h1')?.focus({ preventScroll: true }) }, [page])
 
   function liveResults(ms: number) {
@@ -213,8 +234,8 @@ export function Controller({ onExit }: { onExit: () => void }) {
   return <div className="controller-view">
     <header className="controller-header shell">
       <button className="wordmark" onClick={() => navigate({ kind: 'race' })} aria-label="TrackVelio current race">TRACKVELIO.</button>
-      <div className="controller-nav"><button className="connected-label" aria-haspopup="dialog" onClick={() => connectionDialog.current?.showModal()}>
-        <span className="status-dot" aria-hidden="true" /> Camera connected</button>
+      <div className="controller-nav"><button className="connected-label" data-live={Boolean(pairing)} aria-haspopup="dialog" onClick={() => connectionDialog.current?.showModal()}>
+        <span className="status-dot" aria-hidden="true" /> {pairing ? `${cameraCount} ${cameraCount === 1 ? 'camera' : 'cameras'} online` : 'Camera connected'}</button>
         <button className="history-link" onClick={() => navigate({ kind: 'history' })}><History size={17} aria-hidden="true" /> History</button></div>
     </header>
     <dialog className="connect-dialog" ref={connectionDialog} aria-labelledby="connection-settings-title"
@@ -222,15 +243,20 @@ export function Controller({ onExit }: { onExit: () => void }) {
       <div className="dialog-content">
         <button className="icon-button dialog-close" aria-label="Close device settings" onClick={() => connectionDialog.current?.close()}><X size={23} aria-hidden="true" /></button>
         <h2 className="section-title" id="connection-settings-title">Device settings</h2>
-        <p className="connection-status">Camera connected · simulated session</p>
-        <p className="device-detail">{calibrated ? 'Camera ready' : 'Calibration required'}. {active ? 'End the race before disconnecting.' : 'Connection stays active between races.'}</p>
-        <button className="button secondary wide" disabled={active} onClick={onExit}>Disconnect camera</button>
+        {pairing ? <SessionDevices pairing={pairing} realtime={realtime}
+          active={realtime.raceState?.current_race?.status === 'running'} onExit={onExit} /> : <>
+          <p className="connection-status" role="status">Camera connected · simulated session</p>
+          <p className="device-detail">{calibrated ? 'Camera ready' : 'Calibration required'}. {active ? 'End the race before disconnecting.' : 'Connection stays active between races.'}</p>
+          <button className="button secondary wide" disabled={active} onClick={onExit}>Disconnect camera</button>
+        </>}
       </div>
     </dialog>
     <main className="controller-main shell" ref={main}>
+      {pairing ? <LiveRace pairing={pairing} realtime={realtime} page={page} navigate={navigate} onExit={onExit}
+        renderConfig={(value, onChange) => <ConfigFields config={value} onChange={onChange} manualCrossings />} /> : <>
       <div className="controller-top">
         {page.kind === 'race' ? <><span className="eyebrow">Race simulation</span>
-          {!active && <button className="text-button" onClick={onExit}>Leave demo</button>}</>
+          {!active && <button className="text-button" onClick={onExit}>{pairing ? 'Leave session' : 'Leave demo'}</button>}</>
           : <button className="text-button" onClick={() => navigate(page.kind === 'evidence' && page.backTo ? page.backTo : page.kind === 'saved' && page.fromHistory ? { kind: 'history' } : { kind: 'race' })}>
             <ArrowLeft size={16} aria-hidden="true" /> {page.kind === 'saved' ? page.fromHistory ? 'Back to history' : 'Back to dashboard' : 'Back'}</button>}
       </div>
@@ -294,6 +320,7 @@ export function Controller({ onExit }: { onExit: () => void }) {
       </section>}
       {page.kind === 'evidence' && evidence && <Evidence key={`${page.backTo?.id ?? 'live'}-${evidence.id}`} runner={evidence}
         config={resultConfig} others={displayed} completed={Boolean(saved)} onSave={number => saveNumber(evidence.id, number)} />}
+      </>}
     </main>
   </div>
 }

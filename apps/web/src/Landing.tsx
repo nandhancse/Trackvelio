@@ -1,4 +1,4 @@
-import { Camera, Flag, Link2 } from 'lucide-react'
+import { Camera, Flag, LayoutDashboard, Link2 } from 'lucide-react'
 import { runnerPhoto } from './race'
 
 const steps = [
@@ -12,6 +12,13 @@ const sampleResults = [
   { number: '024', time: '12.51' },
   { number: '137', time: '12.77' },
 ]
+
+function RoleActions({ onConnect }: { onConnect: () => void }) {
+  return <div className="role-actions">
+    <a className="button primary" href="?camera=1"><Camera size={18} aria-hidden="true" /> Camera Mode</a>
+    <button className="button secondary" onClick={onConnect}><LayoutDashboard size={18} aria-hidden="true" /> Teacher Dashboard</button>
+  </div>
+}
 
 export function Landing({ onConnect }: { onConnect: () => void }) {
   return <>
@@ -28,7 +35,7 @@ export function Landing({ onConnect }: { onConnect: () => void }) {
           <p className="eyebrow hero-eyebrow">Intelligence in Motion.</p>
           <h1 className="brand-heading" id="hero-title"><span>BEYOND</span><span>THE FINISH LINE.</span></h1>
           <p className="hero-description">Intelligent race officiating, powered by your smartphone.</p>
-          <button className="button primary" onClick={onConnect}><Camera size={18} aria-hidden="true" /> Connect Camera</button>
+          <RoleActions onConnect={onConnect} />
         </div>
         <div className="hero-photo"><img src="/media/track.webp" alt="Parallel lanes curving around an empty athletics track" width="1200" height="1500" fetchPriority="high" /></div>
       </section>
@@ -61,7 +68,7 @@ export function Landing({ onConnect }: { onConnect: () => void }) {
 
       <section className="landing-section final-cta" aria-labelledby="cta-title">
         <h2 className="section-title" id="cta-title">Ready for the next race?</h2>
-        <button className="button primary" onClick={onConnect}><Camera size={18} aria-hidden="true" /> Connect Camera</button>
+        <RoleActions onConnect={onConnect} />
       </section>
     </main>
     <footer className="site-footer shell"><div><a className="wordmark" href="#top">TRACKVELIO.</a><p>Intelligence in Motion.</p></div><p>© {new Date().getFullYear()} TrackVelio</p></footer>

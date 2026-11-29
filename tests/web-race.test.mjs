@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DEFAULT_CONFIG, formatElapsed, simulateRunners, suggestedCrossings, validConfig } from '../apps/web/src/race.ts'
+import { repeatedSimulatedPassage, simulatedCrossing } from '../apps/web/src/detectionAdapter.ts'
 
 const lapRace = { format: 'laps', distance: 1600, trackLength: 400, crossings: 4 }
+
+test('the simulated detector retains capture time and passage identity on a repeated observation', () => {
+  const event = simulatedCrossing({ chestNumber: '018', captureMs: 1000, offline: true })
+  const repeated = repeatedSimulatedPassage(event)
+  assert.notEqual(event.id, repeated.id)
+  assert.deepEqual({ ...repeated, id: event.id }, event)
+  assert.equal(event.crossed_at, '1970-01-01T00:00:01.000Z')
+  assert.equal(event.captured_offline, true)
+  const departure = simulatedCrossing({ chestNumber: null, captureMs: 1000, kind: 'departure' })
+  assert.equal(departure.chest_number, null)
+  assert.equal(departure.snapshot_expected, false)
+})
 
 test('initial departure does not count toward a lap or a finish', () => {
   assert.deepEqual(simulateRunners(lapRace, 0), [])

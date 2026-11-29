@@ -6,6 +6,8 @@ export type RaceConfig = {
   distance: number
   trackLength: number
   crossings: number
+  firstCrossing?: number
+  minLapIntervalMs?: number
 }
 
 export type Runner = {
