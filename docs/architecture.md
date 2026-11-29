@@ -1,6 +1,6 @@
 # TrackVelio architecture
 
-TrackVelio's primary setup uses two phones. The mounted **Camera** phone will analyze runners at the finish line. The **Race Controller** phone sends commands and shows results through the same Android app in its other mode. A browser controller is optional. Phases 0–3 simulate these roles independently so the interfaces can be reviewed before the devices communicate.
+TrackVelio supports one primary teacher dashboard and multiple camera devices in a session. Browser devices use real pairing, WebSocket presence, race synchronization, and transport for crossing observations and snapshots. Detection and camera capture remain previews.
 
 ```mermaid
 flowchart LR
@@ -25,19 +25,52 @@ Camera mode creates the session and displays the six-digit code, the native pair
 | Controller | Code path | QR path |
 | --- | --- | --- |
 | Native Race Controller | Enters the code displayed in Camera mode | Scans the QR displayed by the Camera phone |
-| Optional browser | Enters the same Camera code | Displays its own join challenge for Camera mode to scan |
+| Browser dashboard | Enters the camera code | Reads a camera session QR and submits the decoded code |
 
-The frontend uses fixed demo code `482731` and labelled scan simulations. Future pairing uses short-lived, single-use codes and QR challenges, camera confirmation, and scoped tokens for the primary controller and any additional authorized admin devices. Joining an existing session provides the current race state. Pairing belongs to the session and survives race resets. The first confirmed connection opens calibration in Camera mode and race management in the controller.
+The standalone frontend demo uses fixed code `482731` and labelled scan simulations. Actual code pairing is available in the browser and in Android builds configured for the local API. A future QR challenge can use the same controller association operation. Additional authorized admin devices are a later phase.
+
+## Backend pairing
+
+The Django REST API creates camera sessions in SQLite. Each starts in the `waiting` state with a five-minute code, a camera device ID, and a device credential. Each device has a session foreign key, a name, a role, connection status, and last-seen time. A conditional unique constraint allows one primary controller per session. Multiple camera devices can share that session. SQLite stores a digest of each separate 256-bit token.
+
+Before allocating a code, the service expires overdue waiting sessions. The pairing transaction validates the code, creates the controller association, and marks the session `paired` together. SQLite serializes writers at the start of the transaction. A database constraint allows one controller per camera session and another constraint prevents duplicate codes on active waiting sessions. A consumed code stays reserved until its original deadline. Its paired session stays active and omits the code in API responses.
+
+The authorized controller adds another camera by submitting that camera's fresh code. One transaction verifies the target controller, moves only the new camera device, and consumes its setup code. The camera keeps its ID and credential. The setup session remains as the camera's original lookup route and resolves to the active session. The API rejects already paired source sessions.
+
+## Real-time communication
+
+Daphne hands `/ws/sessions/{id}/` to Channels. The client sends its device token in the first frame. The server checks the credential, active session, and device membership before enrolling the socket in any groups. Groups give the server a session-wide audience for presence, a camera-only audience for broadcasts, and an individual audience for directed tests. A camera acknowledges a test by its original message ID.
+
+Presence is tracked per socket in the Daphne process and persisted on device records. A second socket for the same device keeps that device online when the first closes. A heartbeat refreshes the last-seen timestamp. The in-memory channel layer carries live messages within the local process. [Local backend guide](../backend/README.md).
+
+Reconnecting browsers use the same credentials and request the authoritative race state before uploading observations. Browser cameras persist outgoing metadata and photos in IndexedDB. The Android debug camera writes to private SQLite and synchronizes by foreground HTTP polling. Device credentials expire and can be revoked without deleting race records.
+
+If a heartbeat is late or a camera disconnects during a race, a monitoring gap is saved from the last confirmed contact. On recovery, the camera acknowledges the current state with the original command ID. That acknowledgment closes the gap while retaining the original Start or End status. A gap records unverified communication and monitoring. The camera may have recorded valid local observations during that interval.
 
 ## Race lifecycle
 
-1. Adjust or confirm the suggested line in Camera mode. The future camera measures positioning and model readiness before enabling Start on the controller.
-2. Select single finish or lap race, then a distance. Lap races have editable track length and required line crossings to represent partial first laps, different courses, and staggered starts.
-3. The referee deliberately starts the race. In the future, a command includes the race ID, configuration, unique command ID, and expiry. The camera acknowledges the start before the controller assumes monitoring has begun. Timing accuracy depends on clock alignment and network delay.
-4. The camera uses capture timestamps and the leading torso edge to score crossings. A departing runner has zero completed laps. An unknown chest number leaves the temporary ID intact. Close finishes, ambiguous reads, and questionable lap assignments remain visible for review.
-5. End stops accepting new race events, saves the available evidence and results, and resets live tracking. The camera connection remains active. Verify calibration and prepare the next race while awaiting a deliberate start.
+1. The teacher selects the distance and race type. For lap races the teacher enters the required crossings. An optional distance to the first counted crossing validates a shared or partial opening lap. Departure earns zero crossings. A staggered course can use the explicit count when a common first crossing distance does not apply.
+2. On configuration the backend records the participating cameras. One race per session can be configured or running. Start requires at least one of those cameras online and an authenticated teacher command.
+3. Django records a server timestamp and unique command ID before routing Start to each participating camera. Each camera acknowledges independently. Reconnecting cameras can receive the latest command within its 15-second acknowledgment window. The dashboard distinguishes connection presence, acknowledged commands, and timeouts.
+4. End records the server end time, sends a new command, and makes the race available in History. Pairing stays active for the next race. Elapsed time is measured at the server and is separate from camera receipt times and future finish timestamps.
 
-The preview generates timed crossings from a small local fixture and records race history on the reviewing device. Corrections are race specific. Browser and native simulations have independent histories.
+Race state uses no detection technology. Camera AI or other detectors can later attach crossing events to the race ID. Calibration and detection remain preview flows. The separate browser and native simulations generate crossings and race history on the reviewing device, including race-specific corrections.
+
+## Crossing observations and evidence
+
+Each participating camera assigns a UUID to a crossing and retains it for retries. SQLite stores the detection source, original crossing time, server reception time, and camera identity. A camera may deliver an observation after End if the original crossing time falls within the race window. This phase interprets submitted timestamps on the server timeline. The development simulator estimates that timeline from the race synchronization messages.
+
+A separate authenticated multipart request attaches the original photo to a saved observation. The teacher receives metadata on the controller's session WebSocket group and fetches photo bytes from the protected endpoint. A refresh can reconstruct the view from saved observations and evidence. Reports keep observations listed by camera alongside a derived standings projection.
+
+### Lap and finish projection
+
+The first paired camera is the primary finish-line camera. Primary tracking IDs are scoped to their race and camera. Stable passage IDs identify repeat reports of a physical crossing. Explicit departures earn zero crossings. The lap configuration provides the counted crossings and a configurable minimum interval as a return-crossing check. Positive finish-plane evidence is required. An RFID zone report remains evidence for review.
+
+Secondary cameras can corroborate a unique primary passage at the same checkpoint when chest number and confidence agree and the capture times align within the declared uncertainty. They contribute evidence to that passage. The primary camera determines progress and finish order. The scoring service flags ambiguous identity, return intervals, and overlapping time windows for review.
+
+While a race runs, the projection can change when valid evidence arrives out of order. End saves the last projection in the same transaction as the race state. Delayed observations remain visible and count toward the saved projection only after an authorized teacher explicitly applies them with a reason. Identity corrections use the same audited workflow and preserve the raw observations.
+
+Offline observations whose original timing falls outside the race window or overlaps a known boundary remain visible as evidence with a timing review note. Applying delayed evidence keeps those observations out of standings. [Detector integration contract](detection-interface.md)
 
 ## Future integration contracts
 

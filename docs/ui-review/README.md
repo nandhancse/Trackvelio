@@ -18,7 +18,7 @@ The browser captures use the existing demo data. The landing page is shown at 12
 
 Checked Chromium at 320, 360, 390, 430, 768, 1024, 1280 and 1440 px. Exercised code focus, complete paste with a leading zero, incomplete and invalid codes, confirmation and dismissal, QR pairing, calibration, sprint and lap setups, race start and finish, full evidence and corrections, history, empty results, and disconnect and reconnect. The release preview displayed the unavailable state.
 
-Open the local development preview at [TrackVelio](http://127.0.0.1:5173/) or go straight to [Connect camera](http://127.0.0.1:5173/?connect=1). Use demo code **482731**.
+Open the local development preview at [TrackVelio](http://127.0.0.1:5173/) or open the [simulated pairing shown in the captures](http://127.0.0.1:5173/?connect=1&demo=1). Use demo code **482731** for the simulation.
 
 ## Android screen comparison
 
