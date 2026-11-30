@@ -25,7 +25,7 @@ internal class EvidenceStore(private val context: Context) :
 
     fun enqueue(scope: String, race: String, id: String, payload: String, imagePath: String) {
         val image = File(imagePath).canonicalFile
-        require(image.toPath().startsWith(context.cacheDir.canonicalFile.toPath()))
+        require(image.path.startsWith(context.cacheDir.canonicalPath + File.separator))
         require(image.isFile && image.length() in 1..5L * 1024 * 1024)
         val name = UUID.fromString(id).toString()
         require(name == id && JSONObject(payload).getString("id") == id)

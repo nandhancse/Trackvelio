@@ -4,6 +4,7 @@ coverage/
 *.tsbuildinfo
 
 .gradle/
+.cxx/
 .kotlin/
 .idea/
 build/

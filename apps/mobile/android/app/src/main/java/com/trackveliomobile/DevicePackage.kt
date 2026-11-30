@@ -141,7 +141,7 @@ internal class DeviceModule(private val context: ReactApplicationContext) : Reac
         inference.execute {
             try {
                 val image = File(imagePath).canonicalFile
-                require(image.toPath().startsWith(context.cacheDir.canonicalFile.toPath()))
+                require(image.path.startsWith(context.cacheDir.canonicalPath + File.separator))
                 try {
                     val engine = pose ?: PoseEngine(context).also { pose = it }
                     promise.resolve(engine.inspect(image).toString())

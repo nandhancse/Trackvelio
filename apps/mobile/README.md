@@ -33,7 +33,7 @@ Gradle can target ARM64 and x86-64. Use `-PreactNativeArchitectures=x86_64` for 
 
 ### Local pose model
 
-From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the verified Google model in the ignored runtime directory. Pass `-Ptrackvelio.modelDir=<absolute path to runtime/mobile-models/android-assets>` to Gradle to include the 9.6 MB asset and enable the camera-photograph diagnostic. [Model benchmark and license](../../ml/README.md)
+From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the verified Google model in the ignored runtime directory. Pass `-Ptrackvelio.modelDir=<absolute path to runtime/mobile-models/android-assets>` to Gradle to include the 9.6 MB asset and enable the camera-photograph diagnostic. Android uses LiteRT Interpreter 1.4.2 with the React Native 0.88 Kotlin toolchain. [Model benchmark and license](../../ml/README.md) · [LiteRT Android versions](https://developers.google.com/edge/litert/android)
 
 ## Phone validation
 
