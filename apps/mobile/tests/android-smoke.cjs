@@ -1,0 +1,142 @@
+// Run against a disposable emulator and its already configured localhost test services.
+const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
+const { resolve } = require('node:path')
+const { setTimeout: sleep } = require('node:timers/promises')
+const { chromium } = require('../../web/node_modules/playwright-core')
+
+const serial = process.env.TRACKVELIO_ANDROID_TEST_SERIAL
+const base = process.env.TRACKVELIO_ANDROID_TEST_WEB
+if (!/^emulator-[0-9]+$/.test(serial || '') || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '')) {
+  throw Error('Set TRACKVELIO_ANDROID_TEST_SERIAL and TRACKVELIO_ANDROID_TEST_WEB for a disposable emulator.')
+}
+const adbBin = process.env.ANDROID_HOME ? resolve(process.env.ANDROID_HOME, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb'
+const adb = (...args) => execFileSync(adbBin, ['-s', serial, ...args], { windowsHide: true, timeout: 20000, encoding: 'utf8' })
+const app = 'com.trackveliomobile'
+
+function nodes() {
+  try {
+    adb('shell', 'uiautomator', 'dump', '/sdcard/trackvelio-smoke.xml')
+    const xml = adb('exec-out', 'cat', '/sdcard/trackvelio-smoke.xml')
+    return [...xml.matchAll(/<node [^>]+>/g)].map(([tag]) =>
+      Object.fromEntries([...tag.matchAll(/([a-z-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value])))
+  } catch { return [] }
+}
+
+async function until(check, message, millis = 40000) {
+  const deadline = Date.now() + millis
+  while (Date.now() < deadline) {
+    const result = await check()
+    if (result) return result
+    await sleep(300)
+  }
+  throw new Error(message)
+}
+
+function findControl(matches, label, direction) {
+  return until(() => {
+    const ui = nodes()
+    const item = ui.find(matches)
+    if (item || !direction || !ui.length) return item
+    const [, , width, height] = (ui[0].bounds.match(/\d+/g) || []).map(Number)
+    const x = Math.round(width * 0.69)
+    const top = Math.round(height * 0.35)
+    const bottom = Math.round(height * 0.85)
+    adb('shell', 'input', 'swipe', String(x), String(direction === 'down' ? bottom : top), String(x),
+      String(direction === 'down' ? top : bottom), '250')
+    return null
+  }, 'Android did not show ' + label)
+}
+
+async function tap(label, direction) {
+  const target = await findControl(node => [node.text, node['content-desc']]
+    .some(value => value?.toLowerCase() === label.toLowerCase()), label, direction)
+  const [l, t, r, b] = target.bounds.match(/\d+/g).map(Number)
+  adb('shell', 'input', 'tap', String(Math.round((l + r) / 2)), String(Math.round((t + b) / 2)))
+}
+
+async function main() {
+  adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
+  await tap('Camera Mode')
+  const code = await until(() => nodes().find(item => /^[0-9]{6}$/.test(item.text))?.text, 'Android did not show the pairing code')
+  assert.ok(nodes().some(item => item['content-desc']?.includes('Camera session pairing QR code')))
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu'] })
+  try {
+    const teacher = await browser.newPage({ viewport: { width: 1100, height: 850 } })
+    const button = name => teacher.getByRole('button', { name, exact: true })
+    await teacher.goto(base + '/?connect=1')
+    await teacher.getByLabel('Six-digit connection code').fill(code)
+    const pairing = teacher.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/devices/pair/'))
+    await button('Connect').click()
+    const grant = await (await pairing).json()
+    assert.ok(grant.controller_token)
+    await tap('Allow camera access')
+    await tap('While using the app')
+    await button('1 camera online').waitFor({ timeout: 40000 })
+    console.log('Android paired and delivered frames using its rear camera.')
+    const measurements = await findControl(item => /^Delivered [\d.]+ FPS/.test(item.text), 'delivered FPS', 'down')
+    console.log(measurements.text)
+    if (process.env.TRACKVELIO_ANDROID_TEST_MODEL === '1') {
+      await tap('Analyze a camera photo', 'down')
+      const inspection = await findControl(item => /^\d+ detected · Pose/.test(item.text), 'analyzed photograph', 'down')
+      console.log(inspection.text)
+    }
+    const second = await browser.newPage()
+    const deviceResponse = second.waitForResponse(response => response.request().method() === 'POST' &&
+      response.url().endsWith('/api/devices/sessions/'))
+    await second.goto(base + '/?camera=1')
+    const additional = await (await deviceResponse).json()
+    await button('1 camera online').click()
+    const settings = teacher.getByRole('dialog', { name: 'Device settings' })
+    await settings.getByRole('button', { name: 'Add Camera', exact: true }).click()
+    const join = teacher.getByRole('dialog', { name: 'Add Camera' })
+    await join.getByLabel('Six-digit connection code').fill(additional.connection_code)
+    await join.getByRole('button', { name: 'Add Camera', exact: true }).click()
+    await settings.getByLabel('Close device settings').click()
+    await button('2 cameras online').waitFor()
+    const started = teacher.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/start/'))
+    await button('Start Race').click()
+    const race = (await (await started).json()).race
+    await sleep(2000)
+    await tap('Queue simulated crossing with camera photo', 'down')
+    const gallery = teacher.getByRole('button', { name: /Enlarge photograph for unknown runner/i }).first()
+    await gallery.waitFor({ timeout: 40000 })
+    await gallery.click()
+    const original = teacher.getByRole('dialog', { name: /Crossing photograph/i }).getByRole('img')
+    const dimensions = await original.evaluate(async image => {
+      await image.decode()
+      const bytes = new Uint8Array(await (await fetch(image.src)).arrayBuffer())
+      return [image.naturalWidth, image.naturalHeight, bytes[0], bytes[1]]
+    })
+    assert.ok(dimensions[0] >= 320 && dimensions[1] >= 180)
+    assert.deepEqual(dimensions.slice(2), [255, 216])
+    console.log('Teacher opened the Android camera JPEG at ' + dimensions.slice(0, 2).join('×') + '.')
+    await button('Close photograph').click()
+    await tap('Pause connection for test', 'down')
+    await button('1 camera online').waitFor({ timeout: 40000 })
+    await tap('Queue simulated crossing with camera photo', 'up')
+    await findControl(item => /1 pending/.test(item.text), 'saved offline observation', 'up')
+    adb('shell', 'am', 'force-stop', app)
+    adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
+    await tap('Camera Mode')
+    await button('2 cameras online').waitFor({ timeout: 40000 })
+    const crossings = base + '/api/results/sessions/' + grant.session_id + '/races/' + race.id + '/crossings/'
+    await until(async () => {
+      const response = await teacher.request.get(crossings, { headers: { Authorization: 'Bearer ' + grant.controller_token } })
+      return (await response.json()).filter(row => row.snapshot_available).length === 2
+    }, 'The offline observation and photo were not synchronized after restart')
+    console.log('Second camera stayed online. Android synchronized its queued observation and JPEG after restart.')
+    await button('End Race').click()
+    await teacher.getByRole('heading', { name: 'Race results', exact: true }).waitFor()
+    const url = base + '/api/races/sessions/' + grant.session_id + '/current/'
+    await until(async () => {
+      const response = await teacher.request.get(url, { headers: { Authorization: 'Bearer ' + grant.controller_token } })
+      const ended = (await response.json()).latest_ended_race
+      return ended?.id === race.id && ended.participants[0]?.end_status === 'acknowledged'
+    }, 'Android did not acknowledge the End command')
+    await button('2 cameras online').waitFor()
+    console.log('End was acknowledged and pairing stayed active.')
+  } finally { await browser.close() }
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1 })

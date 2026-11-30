@@ -12,7 +12,7 @@ import { scopeFor, syncEvidence } from '../services/outbox'
 import type { CameraSession } from '../services/protocol'
 import { useRaceConnection } from '../services/useRaceConnection'
 
-type Sample = { fps: number; width: number; height: number; drops: number }
+type Sample = { fps: number; width: number; height: number; estimatedGaps: number }
 type Clock = { raceId: string; sampledAtMs: number; utcMs: number; roundTripMs: number }
 type Inspection = { people: { possible_number?: string }[]; inference_ms: number; decode_ocr_ms: number }
 
@@ -44,7 +44,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
   const requestedRate = prefer60 && cameraDevice?.supportsFPS(60) ? 60 : 30
   const boundaryPoints = calibrating ? draft : boundary ? [boundary.start, boundary.end, boundary.approach] : []
 
-  const counters = useMemo(() => createSynchronizable({ first: 0, frames: 0, drops: 0 }), [])
+  const counters = useMemo(() => createSynchronizable({ first: 0, last: 0, frames: 0, gaps: 0 }), [])
   const frames = useFrameOutput({
     targetResolution: CommonResolutions.FHD_16_9, pixelFormat: 'yuv', dropFramesWhileBusy: true,
     onFrame(frame) {
@@ -52,21 +52,17 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
       try {
         const count = counters.getBlocking()
         const now = frame.timestamp / 1_000_000_000
+        const gaps = count.gaps + Math.max(0, Math.round((now - count.last) * (selectedRate ?? requestedRate)) - 1)
         if (count.first === 0 || now < count.first || now - count.first > 4) {
-          counters.setBlocking({ first: now, frames: 0, drops: 0 })
+          counters.setBlocking({ first: now, last: now, frames: 0, gaps: 0 })
         } else if (now - count.first >= 1) {
           scheduleOnRN(setSample, { fps: (count.frames + 1) / (now - count.first),
-            width: frame.width, height: frame.height, drops: count.drops })
-          counters.setBlocking({ first: now, frames: 0, drops: 0 })
-        } else counters.setBlocking({ ...count, frames: count.frames + 1 })
+            width: frame.width, height: frame.height, estimatedGaps: gaps })
+          counters.setBlocking({ first: now, last: now, frames: 0, gaps: 0 })
+        } else counters.setBlocking({ ...count, last: now, frames: count.frames + 1, gaps })
       } finally {
         frame.dispose()
       }
-    },
-    onFrameDropped() {
-      'worklet'
-      const count = counters.getBlocking()
-      counters.setBlocking({ ...count, drops: count.drops + 1 })
     },
   })
   const photos = usePhotoOutput({ targetResolution: CommonResolutions.FHD_16_9, containerFormat: 'jpeg',
@@ -95,6 +91,16 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
       setSample(undefined)
     }
   }, [active])
+  useEffect(() => {
+    if (!active || sample || requestedRate !== 60 || !cameraDevice) return
+    const fallback = setTimeout(() => {
+      setPrefer60(false)
+      setPreviewReady(false)
+      restart(value => value + 1)
+      setMessage('The 60 FPS profile did not deliver frames. Trying 30 FPS.')
+    }, 7500)
+    return () => clearTimeout(fallback)
+  }, [active, cameraDevice, requestedRate, sample])
   useEffect(() => {
     let enabled = true
     let timer: ReturnType<typeof setTimeout>
@@ -206,7 +212,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
             else setMessage('The camera could not start. Retry initialization.')
           }} />}
         {previewReady && <CalibrationOverlay width={previewSize.width} height={previewSize.height}
-          points={boundaryPoints} editing={calibrating} onPoint={point => setDraft(previous =>
+          points={boundaryPoints} editing={calibrating && !monitoring} onPoint={point => setDraft(previous =>
             previous.length < 3 ? [...previous, point] : [point])} />}
       </View>
       {!hasPermission && <Button title="Allow camera access" primary onPress={() => { void requestPermission() }} />}
@@ -231,7 +237,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
         <Label>Camera diagnostics</Label>
         <Copy>Requested {requestedRate} FPS · Selected {selectedRate ?? '—'} FPS</Copy>
         <Copy>{sample ? 'Delivered ' + sample.fps.toFixed(1) + ' FPS · ' + sample.width + '×' + sample.height +
-          ' · Reported drops ' + sample.drops : 'Waiting for frame measurements'}</Copy>
+          ' · Estimated frame gaps ' + sample.estimatedGaps : 'Waiting for frame measurements'}</Copy>
         <Copy>{poseReady ? 'Local pose model loaded' : 'Local pose model unavailable'}</Copy>
         <Button disabled={busy || !poseReady || !previewReady || monitoring} title="Analyze a camera photo"
           onPress={() => { void inspectPhoto() }} />
