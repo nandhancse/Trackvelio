@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -24,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -40,6 +42,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 
 @Composable
 internal fun CameraPairing(pairing: PairingState, connected: Boolean, onNewSession: () -> Unit, onConnected: () -> Unit) {
@@ -91,7 +95,18 @@ internal fun CameraPairing(pairing: PairingState, connected: Boolean, onNewSessi
         Eyebrow("CONNECTION CODE")
         Text(code, color = Ink, fontFamily = FontFamily.Monospace, fontSize = 35.sp, letterSpacing = 4.sp,
             fontWeight = FontWeight.Bold)
-        if (real) Text("Enter this code on the teacher’s device within five minutes.", color = Muted)
+        if (real) {
+            val qr = remember(link, code) {
+                val destination = Uri.parse(link).buildUpon().fragment("pair=$code").build().toString()
+                val matrix = QRCodeWriter().encode(destination, BarcodeFormat.QR_CODE, 240, 240)
+                val pixels = IntArray(240 * 240) { index ->
+                    if (matrix[index % 240, index / 240]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                }
+                Bitmap.createBitmap(pixels, 240, 240, Bitmap.Config.ARGB_8888).asImageBitmap()
+            }
+            Image(qr, "Camera session pairing QR code", Modifier.size(152.dp).clip(Corners.Card))
+            Text("Scan the QR code or enter the six digits on Teacher Dashboard.", color = Muted)
+        }
         else {
             Image(painterResource(R.drawable.camera_demo_qr), "Demo QR code for the native Race Controller",
                 Modifier.size(152.dp).clip(Corners.Card), contentScale = ContentScale.Fit)
@@ -117,7 +132,7 @@ internal fun CameraPairing(pairing: PairingState, connected: Boolean, onNewSessi
         if (session?.status != "waiting" || pairing.error != null) {
             Action("Create new code", { onNewSession(); pairing.createCamera() }, enabled = !pending)
         }
-        if (session?.status == "paired") Action("Open calibration preview", onConnected, primary = false)
+        if (session?.status == "paired") Action("Open live camera", onConnected, primary = false)
     } else {
         Action("Scan browser QR", { scan = true }, primary = false, enabled = !pending)
         Action(if (connected) "Open calibration" else "Simulate controller connection",

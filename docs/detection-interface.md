@@ -58,6 +58,6 @@ Keep metadata and photo retry state independently. Retry timeouts, lost receipts
 
 ## Simulated adapter and native requirements
 
-The [simulated detection adapter](../apps/web/src/detectionAdapter.ts) produces the same JSON as future detectors. The browser uses it for crossing, departure, repeated-passage, and offline tests. Android has a debug simulator with a SQLite-backed outbox and authenticated foreground HTTP polling.
+The [simulated detection adapter](../apps/web/src/detectionAdapter.ts) produces the same JSON as future detectors. The browser uses it for crossing, departure, repeated-passage, and offline tests. Android can attach a CameraX frame to a simulated crossing and sends observations through its Room queue after WebSocket reconciliation.
 
-Native integration still needs the camera capture lifecycle, finish-plane calibration, sensor timestamps mapped to the server timeline, reliable clock uncertainty estimates, and authenticated native live commands and acknowledgments. The native code should keep stable track and passage IDs, store the unmodified original image until acknowledgment, and resume background delivery under Android lifecycle constraints. Runner identification and finish-plane validation must be measured on the target devices before using confirmed results for real races.
+The [native camera notes](native-camera-engine.md) describe sensor timebases and the provisional race-clock mapping. Before scoring real races, validate the finish plane, runner identification, clock uncertainty, and sustained performance on the target devices. Keep stable track and passage IDs and retain original photos until acknowledgment. Background delivery would need its own Android lifecycle scheduling.

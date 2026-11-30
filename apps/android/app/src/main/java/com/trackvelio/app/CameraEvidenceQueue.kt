@@ -1,157 +1,175 @@
 package com.trackvelio.app
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
+import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
+import java.io.File
+import java.util.UUID
 import kotlin.random.Random
 
-internal data class NativeEvidenceSummary(val pending: Int, val failed: Int)
+@Entity(tableName = "evidence")
+internal data class EvidenceRow(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "session_id") val sessionId: String,
+    @ColumnInfo(name = "device_id") val deviceId: String,
+    @ColumnInfo(name = "race_id") val raceId: String,
+    val payload: String,
+    val photo: ByteArray? = null,
+    @ColumnInfo(name = "photo_path") val photoPath: String? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "event_status", defaultValue = "'pending'") val eventStatus: String = "pending",
+    @ColumnInfo(name = "photo_status", defaultValue = "'pending'") val photoStatus: String = "pending",
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
+    @ColumnInfo(defaultValue = "0") val due: Long = 0,
+    val error: String? = null,
+)
 
-internal class CameraEvidenceQueue(context: Context) : SQLiteOpenHelper(context, "trackvelio-evidence.db", null, 1) {
-    companion object {
-        private var instance: CameraEvidenceQueue? = null
+internal data class NativeEvidenceSummary(val pending: Int = 0, val failed: Int = 0)
 
-        @Synchronized
-        fun get(context: Context): CameraEvidenceQueue = instance ?: CameraEvidenceQueue(context.applicationContext)
-            .also { instance = it }
-    }
+@Dao
+internal interface EvidenceDao {
+    @Insert suspend fun insert(row: EvidenceRow)
+    @Query("SELECT COUNT(*) FROM evidence") suspend fun count(): Int
+    @Query("SELECT COALESCE(SUM(LENGTH(photo)), 0) FROM evidence") suspend fun legacyBytes(): Long
+    @Query("DELETE FROM evidence WHERE id = (SELECT id FROM evidence WHERE photo_status = 'acknowledged' ORDER BY created_at LIMIT 1)")
+    suspend fun retireAcknowledged(): Int
 
-    override fun onCreate(db: SQLiteDatabase) {
+    @Query("""
+        SELECT COUNT(*) AS pending, COUNT(CASE WHEN event_status = 'failed' OR photo_status = 'failed' THEN 1 END) AS failed
+        FROM evidence WHERE session_id = :session AND device_id = :device AND photo_status != 'acknowledged'
+    """)
+    suspend fun summary(session: String, device: String): NativeEvidenceSummary
+
+    @Query("""
+        UPDATE evidence SET event_status = CASE WHEN event_status = 'failed' THEN 'pending' ELSE event_status END,
+          photo_status = CASE WHEN photo_status = 'failed' THEN 'pending' ELSE photo_status END,
+          attempts = 0, due = 0, error = NULL
+        WHERE session_id = :session AND device_id = :device AND (event_status = 'failed' OR photo_status = 'failed')
+    """)
+    suspend fun retry(session: String, device: String)
+
+    @Query("""
+        SELECT * FROM evidence WHERE session_id = :session AND device_id = :device AND due <= :now
+          AND (event_status IN ('pending', 'uploading') OR
+               (event_status = 'acknowledged' AND photo_status IN ('pending', 'uploading')))
+        ORDER BY created_at LIMIT 1
+    """)
+    suspend fun next(session: String, device: String, now: Long): EvidenceRow?
+
+    @Query("""
+        UPDATE evidence SET event_status = :event, photo_status = :photo, attempts = :attempts, due = :due,
+          error = :error, photo = CASE WHEN :release THEN NULL ELSE photo END,
+          photo_path = CASE WHEN :release THEN NULL ELSE photo_path END
+        WHERE id = :id AND due = :expected
+    """)
+    suspend fun transfer(id: String, expected: Long, event: String, photo: String,
+                         attempts: Int, due: Long, error: String?, release: Boolean = false): Int
+}
+
+@Database(entities = [EvidenceRow::class], version = 2, exportSchema = false)
+internal abstract class EvidenceDatabase : RoomDatabase() { abstract fun evidence(): EvidenceDao }
+
+private val SQL_TO_ROOM = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("""
-            CREATE TABLE evidence (
-                id TEXT PRIMARY KEY, session_id TEXT NOT NULL, device_id TEXT NOT NULL, race_id TEXT NOT NULL,
-                payload TEXT NOT NULL, photo BLOB, created_at INTEGER NOT NULL,
+            CREATE TABLE evidence_v2 (
+                id TEXT NOT NULL PRIMARY KEY, session_id TEXT NOT NULL, device_id TEXT NOT NULL,
+                race_id TEXT NOT NULL, payload TEXT NOT NULL, photo BLOB, photo_path TEXT, created_at INTEGER NOT NULL,
                 event_status TEXT NOT NULL DEFAULT 'pending', photo_status TEXT NOT NULL DEFAULT 'pending',
                 attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0, error TEXT
             )
         """.trimIndent())
+        db.execSQL("""
+            INSERT INTO evidence_v2 (id,session_id,device_id,race_id,payload,photo,created_at,event_status,photo_status,attempts,due,error)
+            SELECT id,session_id,device_id,race_id,payload,photo,created_at,event_status,photo_status,attempts,due,error FROM evidence
+        """.trimIndent())
+        db.execSQL("DROP TABLE evidence")
+        db.execSQL("ALTER TABLE evidence_v2 RENAME TO evidence")
     }
+}
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
-        error("An explicit evidence storage migration is required.")
+internal class CameraEvidenceQueue private constructor(context: Context) {
+    private val folder = File(context.filesDir, "evidence-outbox")
+    private val database = Room.databaseBuilder(context, EvidenceDatabase::class.java, "trackvelio-evidence.db")
+        .addMigrations(SQL_TO_ROOM).build()
+    private val dao = database.evidence()
 
-    fun enqueue(grant: CameraGrant, raceId: String, event: JSONObject, photo: ByteArray) {
-        require(photo.size in 1..1_048_576) { "Use a sample photo no larger than 1 MiB." }
-        val db = writableDatabase
-        db.beginTransaction()
+    suspend fun enqueue(grant: CameraGrant, raceId: String, event: JSONObject, savedFrame: File) {
+        val id = UUID.fromString(event.getString("id")).toString()
+        val bytes = savedFrame.length()
+        require(bytes in 1..5L * 1024 * 1024) { "Use a saved JPEG no larger than 5 MiB." }
+        folder.mkdirs()
+        val stored = File(folder, "$id.jpg")
+        var copied = false
         try {
-            db.rawQuery("SELECT COUNT(*), COALESCE(SUM(LENGTH(photo)), 0) FROM evidence", null).use { usage ->
-                usage.moveToFirst()
-                if (usage.getInt(0) >= 500) {
-                    val retired = db.delete("evidence", """
-                        id = (SELECT id FROM evidence WHERE photo_status = 'acknowledged' ORDER BY created_at LIMIT 1)
-                    """.trimIndent(), null)
-                    check(retired == 1) { "The queue is full. Sync existing evidence first." }
+            database.withTransaction {
+                if (dao.count() >= 500) check(dao.retireAcknowledged() == 1) {
+                    "The queue is full. Sync existing evidence first."
                 }
-                check(usage.getLong(1) + photo.size <= 50L * 1024 * 1024) { "Local photo storage is full." }
+                val used = folder.listFiles().orEmpty().sumOf { it.length() } + dao.legacyBytes()
+                check(used + bytes <= 50L * 1024 * 1024) { "Local photo storage is full." }
+                check(!stored.exists()) { "This observation is already saved." }
+                copied = true
+                savedFrame.copyTo(stored)
+                dao.insert(EvidenceRow(id, grant.activeSessionId, grant.deviceId, raceId, event.toString(),
+                    photoPath = stored.name, createdAt = System.currentTimeMillis()))
             }
-            db.insertOrThrow("evidence", null, ContentValues().apply {
-                put("id", event.getString("id"))
-                put("session_id", grant.activeSessionId)
-                put("device_id", grant.deviceId)
-                put("race_id", raceId)
-                put("payload", event.toString())
-                put("photo", photo)
-                put("created_at", System.currentTimeMillis())
-            })
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+        } catch (failure: Exception) {
+            if (copied) stored.delete()
+            throw failure
         }
     }
 
-    fun summary(grant: CameraGrant): NativeEvidenceSummary = readableDatabase.rawQuery("""
-        SELECT COUNT(*), COUNT(CASE WHEN event_status = 'failed' OR photo_status = 'failed' THEN 1 END)
-        FROM evidence WHERE session_id = ? AND device_id = ? AND photo_status != 'acknowledged'
-    """.trimIndent(), arrayOf(grant.activeSessionId, grant.deviceId)).use {
-        it.moveToFirst()
-        NativeEvidenceSummary(it.getInt(0), it.getInt(1))
-    }
-
-    fun retry(grant: CameraGrant) {
-        writableDatabase.execSQL("""
-            UPDATE evidence SET event_status = CASE WHEN event_status = 'failed' THEN 'pending' ELSE event_status END,
-              photo_status = CASE WHEN photo_status = 'failed' THEN 'pending' ELSE photo_status END,
-              attempts = 0, due = 0, error = NULL
-            WHERE session_id = ? AND device_id = ? AND (event_status = 'failed' OR photo_status = 'failed')
-        """.trimIndent(), arrayOf(grant.activeSessionId, grant.deviceId))
-    }
-
-    private data class Transfer(
-        val id: String, val race: String, val payload: String, val image: ByteArray,
-        val stage: String, val attempts: Int, val lease: Long,
-    )
-
-    private fun claim(grant: CameraGrant): Transfer? {
-        val db = writableDatabase
-        val now = System.currentTimeMillis()
-        db.beginTransaction()
-        try {
-            val row = db.rawQuery("""
-                SELECT id, race_id, payload, photo, event_status, attempts
-                FROM evidence WHERE session_id = ? AND device_id = ? AND due <= ?
-                    AND (event_status IN ('pending', 'uploading') OR
-                         (event_status = 'acknowledged' AND photo_status IN ('pending', 'uploading')))
-                ORDER BY created_at LIMIT 1
-            """.trimIndent(), arrayOf(grant.activeSessionId, grant.deviceId, now.toString())).use {
-                if (!it.moveToFirst()) null else Transfer(it.getString(0), it.getString(1), it.getString(2),
-                    it.getBlob(3), if (it.getString(4) == "acknowledged") "photo_status" else "event_status",
-                    it.getInt(5) + 1, now + 20_000)
-            }
-            if (row != null) {
-                db.update("evidence", ContentValues().apply {
-                    put(row.stage, if (row.attempts > 5) "failed" else "uploading")
-                    put("attempts", row.attempts)
-                    put("due", row.lease)
-                }, "id = ?", arrayOf(row.id))
-            }
-            db.setTransactionSuccessful()
-            return row?.takeIf { it.attempts <= 5 }
-        } finally {
-            db.endTransaction()
-        }
-    }
+    suspend fun summary(grant: CameraGrant) = dao.summary(grant.activeSessionId, grant.deviceId)
+    suspend fun retry(grant: CameraGrant) = dao.retry(grant.activeSessionId, grant.deviceId)
 
     suspend fun syncNext(grant: CameraGrant): Boolean {
-        val row = claim(grant) ?: return false
+        val now = System.currentTimeMillis()
+        val row = database.withTransaction {
+            val current = dao.next(grant.activeSessionId, grant.deviceId, now) ?: return@withTransaction null
+            val photoStage = current.eventStatus == "acknowledged"
+            val status = if (current.attempts >= 5) "failed" else "uploading"
+            val leased = current.copy(
+                eventStatus = if (photoStage) current.eventStatus else status,
+                photoStatus = if (photoStage) status else current.photoStatus,
+                attempts = current.attempts + 1, due = now + 20_000,
+            )
+            dao.transfer(current.id, current.due, leased.eventStatus, leased.photoStatus, leased.attempts,
+                leased.due, if (status == "failed") "The last upload was interrupted." else current.error)
+            leased.takeIf { status == "uploading" }
+        } ?: return false
+        val photoStage = row.eventStatus == "acknowledged"
+        val file = row.photoPath?.let { File(folder, File(it).name) }
         try {
-            val photoStage = row.stage == "photo_status"
-            val receipt = if (photoStage) PairingApi.snapshot(grant, row.race, row.id, row.image)
-                else PairingApi.crossing(grant, row.race, JSONObject(row.payload))
+            val receipt = if (photoStage) PairingApi.snapshot(grant, row.raceId, row.id, file, row.photo)
+                else PairingApi.crossing(grant, row.raceId, JSONObject(row.payload))
             check(receipt.optString("id") == row.id && receipt.optString("camera_id") == grant.deviceId &&
-                receipt.optString("race_id") == row.race && (!photoStage || receipt.optBoolean("snapshot_available"))) {
-                "The server receipt did not match this evidence."
+                receipt.optString("race_id") == row.raceId && (!photoStage || receipt.optBoolean("snapshot_available"))) {
+                "The server receipt did not match this observation."
             }
-            update(row, ContentValues().apply {
-                put(row.stage, "acknowledged")
-                put("attempts", 0)
-                put("due", 0)
-                putNull("error")
-                if (photoStage) putNull("photo")
-            })
+            val confirmed = dao.transfer(row.id, row.due, "acknowledged",
+                if (photoStage) "acknowledged" else "pending", 0, 0, null, photoStage)
+            if (photoStage && confirmed == 1) file?.delete()
         } catch (cancelled: CancellationException) {
-            update(row, ContentValues().apply {
-                put(row.stage, "pending")
-                put("attempts", row.attempts - 1)
-                put("due", 0)
-            })
+            // A retry after the lease expires keeps the same ID and bytes.
             throw cancelled
         } catch (failure: Exception) {
             val status = (failure as? PairingFailure)?.status
             val permanent = status != null && status in 400..499 && status !in listOf(408, 429)
-            update(row, ContentValues().apply {
-                put(row.stage, if (permanent || row.attempts >= 5) "failed" else "pending")
-                put("due", System.currentTimeMillis() + (1000L shl (row.attempts - 1)) + Random.nextLong(500))
-                put("error", failure.message)
-            })
+            val next = if (permanent || row.attempts >= 5) "failed" else "pending"
+            val due = System.currentTimeMillis() + (1000L shl (row.attempts - 1)) + Random.nextLong(500)
+            dao.transfer(row.id, row.due, if (photoStage) "acknowledged" else next,
+                if (photoStage) next else "pending", row.attempts, due, failure.message)
         }
         return true
     }
 
-    private fun update(row: Transfer, changes: ContentValues) {
-        writableDatabase.update("evidence", changes, "id = ? AND due = ?", arrayOf(row.id, row.lease.toString()))
+    companion object {
+        private var instance: CameraEvidenceQueue? = null
+        @Synchronized
+        fun get(context: Context) = instance ?: CameraEvidenceQueue(context.applicationContext).also { instance = it }
     }
 }

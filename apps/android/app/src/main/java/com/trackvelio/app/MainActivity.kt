@@ -2,6 +2,7 @@ package com.trackvelio.app
 
 import android.os.Bundle
 import android.os.SystemClock
+import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -41,14 +42,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val race = ViewModelProvider(this)[RaceDemo::class.java]
         val pairing = ViewModelProvider(this)[PairingState::class.java]
-        setContent { MaterialTheme(colorScheme = TrackPalette, shapes = TrackShapes) { TrackVelio(race, pairing) } }
+        setContent { MaterialTheme(colorScheme = TrackPalette, shapes = TrackShapes) { TrackVelio(this, race, pairing) } }
     }
 }
 
 private enum class Screen { Roles, CameraPair, Calibration, ControllerPair, Race, History, Saved, Evidence }
 
 @Composable
-private fun TrackVelio(race: RaceDemo, pairing: PairingState) {
+private fun TrackVelio(activity: MainActivity, race: RaceDemo, pairing: PairingState) {
     var screen by rememberSaveable { mutableStateOf(Screen.Roles) }
     var savedSequence by rememberSaveable { mutableStateOf<Int?>(null) }
     var fromHistory by rememberSaveable { mutableStateOf(false) }
@@ -72,6 +73,11 @@ private fun TrackVelio(race: RaceDemo, pairing: PairingState) {
     } else screen
     val pairingBusy = real && pairing.working &&
         (visibleScreen == Screen.CameraPair || visibleScreen == Screen.ControllerPair)
+
+    LaunchedEffect(visibleScreen, real) {
+        activity.requestedOrientation = if (real && visibleScreen == Screen.Calibration)
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
 
     LaunchedEffect(start) {
         elapsed = 0
@@ -135,11 +141,12 @@ private fun TrackVelio(race: RaceDemo, pairing: PairingState) {
                                 cameraConnected = false; cameraReady = false; recording = false
                             }) { cameraConnected = true; screen = Screen.Calibration }
                             Screen.Calibration -> {
-                                CameraCalibration(line, cameraReady, recording,
+                                val grant = pairing.camera
+                                if (real && grant != null) NativeCameraScreen(activity, grant)
+                                else CameraCalibration(line, cameraReady, recording,
                                     onLine = { line = it; cameraReady = false }, onConfirm = { cameraReady = true },
                                     onRecording = { recording = !recording }, realPairing = real,
                                 )
-                                if (BuildConfig.DEBUG && real) pairing.camera?.let { NativeEvidenceSimulation(it) }
                             }
                             Screen.ControllerPair -> ControllerPairing(pairing, controllerDisconnected) {
                                 controllerConnected = true; controllerDisconnected = false; screen = Screen.Race
@@ -231,7 +238,7 @@ private fun RoleSelection(onCamera: () -> Unit, onController: () -> Unit) {
         Text("Capture and analyze the race.", color = Muted)
     }
     Column(verticalArrangement = Arrangement.spacedBy(Space.Small)) {
-        Action("Race Controller", onController, primary = false)
+        Action("Teacher Dashboard", onController, primary = false)
         Text("Manage races and view results.", color = Muted)
     }
 }

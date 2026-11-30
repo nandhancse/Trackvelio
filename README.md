@@ -22,7 +22,7 @@ Use `?connect=1&demo=1` on the development server to review simulated pairing wi
 
 ## Android preview
 
-Open `apps/android` in Android Studio and run the `app` configuration on a physical Android 7.0+ device with USB debugging enabled. Select **Camera** or **Race Controller** on launch. In Camera mode, use **Simulate controller connection** to open calibration. In Race Controller mode, use **482731** or **Scan QR Code → Simulate scan**. See the [Android instructions](apps/android/README.md) for the build command, APK path, and local web link on a phone.
+Open `apps/android` in Android Studio and run the `app` configuration on an Android 7.0+ phone with USB debugging enabled. A backend-connected build pairs **Camera Mode** with the browser **Teacher Dashboard**, opens a landscape CameraX preview, and follows live race commands. Debug builds can submit a simulated crossing with a JPEG from the camera. The standalone debug build retains the local pairing and calibration simulation. See the [Android setup and phone testing instructions](apps/android/README.md).
 
 See the [frontend review](docs/frontend-design.md) and [screen comparisons](docs/ui-review/README.md).
 
@@ -57,7 +57,7 @@ The browser integration test starts its own servers, SQLite database, and media 
 
 ### Current limits
 
-SQLite and the in-memory Channels layer support one local Daphne process. Scoring uses detector-supplied timestamps and uncertainty. Browser evidence survives refresh while the application shell is reachable and site data is retained. The Android debug build provides a private SQLite evidence queue and foreground HTTP synchronization during the camera preview. Native live command transport and real camera capture remain separate integration steps.
+SQLite and the in-memory Channels layer support one local Daphne process. Scoring uses detector-supplied timestamps and uncertainty. Browser evidence survives refresh while the application shell is reachable and site data is retained. Android capture, race commands, and Room evidence synchronization operate while Camera Mode is in the foreground. Automatic detection and independently validated race timing are future work.
 
 | Location | Purpose |
 | --- | --- |
@@ -70,6 +70,7 @@ SQLite and the in-memory Channels layer support one local Daphne process. Scorin
 - [Current project guidance](AGENTS.md)
 - [Architecture and future integration](docs/architecture.md)
 - [On-device detection interface](docs/detection-interface.md)
+- [Native camera engine](docs/native-camera-engine.md)
 - [Backend verification and readiness](docs/backend-verification.md)
 - [Environment and reference audit](docs/development-setup.md)
 - [Frontend review guide](docs/frontend-design.md)

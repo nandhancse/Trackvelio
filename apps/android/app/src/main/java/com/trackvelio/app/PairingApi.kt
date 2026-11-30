@@ -10,13 +10,25 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 internal data class CameraGrant(
     val id: String,
@@ -33,6 +45,11 @@ internal class PairingFailure(message: String, val status: Int? = null) : IOExce
 
 internal object PairingApi {
     private val baseUrl = BuildConfig.PAIRING_API_URL.trimEnd('/')
+    private val json = "application/json".toMediaType()
+    val transport: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     val configured = baseUrl.isNotEmpty()
     private val codePattern = Regex("[0-9]{6}")
     private val tokenPattern = Regex("[A-Za-z0-9_-]{43}")
@@ -75,62 +92,65 @@ internal object PairingApi {
         data.getString(field).takeIf(tokenPattern::matches)
             ?: throw PairingFailure("The server did not return a usable session credential.")
 
-    suspend fun cameraRace(camera: CameraGrant) = exchange("races/sessions/${camera.activeSessionId}/current/", camera.token)
-
     suspend fun crossing(camera: CameraGrant, raceId: String, payload: JSONObject) =
-        exchange(resultsPath(camera, raceId), camera.token, payload.toString().toByteArray())
+        exchange(resultsPath(camera, raceId), camera.token, payload.toString().toRequestBody(json))
 
-    suspend fun snapshot(camera: CameraGrant, raceId: String, id: String, image: ByteArray): JSONObject {
-        val boundary = "trackvelio-${UUID.randomUUID()}"
-        val body = ByteArrayOutputStream().apply {
-            write("--$boundary\r\nContent-Disposition: form-data; name=\"snapshot\"; filename=\"sample.webp\"\r\nContent-Type: image/webp\r\n\r\n".toByteArray())
-            write(image)
-            write("\r\n--$boundary--\r\n".toByteArray())
+    suspend fun snapshot(camera: CameraGrant, raceId: String, id: String, file: File?, legacy: ByteArray?): JSONObject {
+        val image = if (file != null) file.asRequestBody("image/jpeg".toMediaType())
+            else requireNotNull(legacy) { "The saved image is unavailable." }.toRequestBody("image/webp".toMediaType())
+        val request = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("snapshot", if (file != null) "capture.jpg" else "sample.webp", image).build()
+        return exchange(resultsPath(camera, raceId) + "$id/snapshot/", camera.token, request)
+    }
+
+    fun cameraSocket(camera: CameraGrant): Request {
+        val controller = URI(BuildConfig.CONTROLLER_URL)
+        require(controller.scheme in listOf("http", "https") && controller.host != null && controller.userInfo == null) {
+            "Configure a valid Teacher Dashboard URL."
         }
-        return exchange(resultsPath(camera, raceId) + "$id/snapshot/", camera.token, body.toByteArray(),
-            "multipart/form-data; boundary=$boundary")
+        val origin = "${controller.scheme}://${controller.rawAuthority}"
+        return Request.Builder().url(endpoint("ws/sessions/${camera.activeSessionId}/"))
+            .header("Origin", origin).build()
     }
 
     private fun resultsPath(camera: CameraGrant, raceId: String) =
         "results/sessions/${camera.activeSessionId}/races/$raceId/crossings/"
 
     private suspend fun request(path: String, body: JSONObject? = null, bearer: String? = null) =
-        exchange("devices/$path", bearer, body?.toString()?.toByteArray(Charsets.UTF_8))
+        exchange("devices/$path", bearer, body?.toString()?.toRequestBody(json))
 
-    private suspend fun exchange(
-        path: String, bearer: String?, body: ByteArray? = null, contentType: String = "application/json",
-    ): JSONObject =
-        withContext(Dispatchers.IO) {
-            val url = URL("$baseUrl/api/$path")
-            if (url.protocol != "https" && !(BuildConfig.DEBUG && url.protocol == "http")) {
-                throw PairingFailure("Use an HTTPS endpoint for this build.")
-            }
-            val connection = url.openConnection() as HttpURLConnection
-            try {
-                connection.connectTimeout = 5000
-                connection.readTimeout = 8000
-                connection.instanceFollowRedirects = false
-                connection.useCaches = false
-                connection.setRequestProperty("Accept", "application/json")
-                if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
-                if (body != null) {
-                    connection.requestMethod = "POST"
-                    connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", contentType)
-                    connection.setFixedLengthStreamingMode(body.size)
-                    connection.outputStream.use { it.write(body) }
+    private fun endpoint(path: String) = "$baseUrl/$path".toHttpUrl().also {
+        if (!it.isHttps && !BuildConfig.DEBUG) throw PairingFailure("Use an HTTPS endpoint for this build.")
+    }
+
+    private suspend fun exchange(path: String, bearer: String?, body: RequestBody? = null): JSONObject =
+        suspendCancellableCoroutine { continuation ->
+            val request = Request.Builder().url(endpoint("api/$path")).header("Accept", "application/json")
+                .apply {
+                    if (bearer != null) header("Authorization", "Bearer $bearer")
+                    if (body != null) post(body)
+                }.build()
+            val call = transport.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWith(Result.failure(e))
                 }
-                val status = connection.responseCode
-                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (status !in 200..299) {
-                    val detail = runCatching { JSONObject(text).optString("detail") }.getOrDefault("")
-                    throw PairingFailure(detail.ifEmpty { "The server returned HTTP $status." }, status)
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use {
+                            val text = it.body?.string().orEmpty()
+                            if (!it.isSuccessful) {
+                                val detail = runCatching { JSONObject(text).optString("detail") }.getOrDefault("")
+                                throw PairingFailure(detail.ifEmpty { "The server returned HTTP ${it.code}." }, it.code)
+                            }
+                            JSONObject(text)
+                        }
+                    }
+                    if (continuation.isActive) continuation.resumeWith(result)
                 }
-                JSONObject(text)
-            } finally {
-                connection.disconnect()
-            }
+            })
         }
 }
 

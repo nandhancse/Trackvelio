@@ -1,6 +1,6 @@
 # TrackVelio architecture
 
-TrackVelio supports one primary teacher dashboard and multiple camera devices in a session. Browser devices use real pairing, WebSocket presence, race synchronization, and transport for crossing observations and snapshots. Detection and camera capture remain previews.
+TrackVelio supports one primary teacher dashboard and multiple camera devices in a session. The browser and native Android Camera Mode use Django for pairing, WebSocket presence, race synchronization, observations, and snapshots. Android captures and buffers rear camera frames. Automatic detection remains a future phase.
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ Daphne hands `/ws/sessions/{id}/` to Channels. The client sends its device token
 
 Presence is tracked per socket in the Daphne process and persisted on device records. A second socket for the same device keeps that device online when the first closes. A heartbeat refreshes the last-seen timestamp. The in-memory channel layer carries live messages within the local process. [Local backend guide](../backend/README.md).
 
-Reconnecting browsers use the same credentials and request the authoritative race state before uploading observations. Browser cameras persist outgoing metadata and photos in IndexedDB. The Android debug camera writes to private SQLite and synchronizes by foreground HTTP polling. Device credentials expire and can be revoked without deleting race records.
+Reconnecting cameras use the same credentials and request the authoritative race state before uploading observations. Browser cameras persist outgoing metadata and photos in IndexedDB. Android uses an authenticated WebSocket for live commands and Room to persist queued observations and photographs for HTTP synchronization. Device credentials expire and can be revoked without deleting race records. [Native camera engine](native-camera-engine.md)
 
 If a heartbeat is late or a camera disconnects during a race, a monitoring gap is saved from the last confirmed contact. On recovery, the camera acknowledges the current state with the original command ID. That acknowledgment closes the gap while retaining the original Start or End status. A gap records unverified communication and monitoring. The camera may have recorded valid local observations during that interval.
 
