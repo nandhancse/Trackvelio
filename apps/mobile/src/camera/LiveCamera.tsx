@@ -55,7 +55,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
         const gaps = count.gaps + Math.max(0, Math.round((now - count.last) * (selectedRate ?? requestedRate)) - 1)
         if (count.first === 0 || now < count.first || now - count.first > 4) {
           counters.setBlocking({ first: now, last: now, frames: 0, gaps: 0 })
-        } else if (now - count.first >= 1) {
+        } else if (now - count.first >= 2.5) {
           scheduleOnRN(setSample, { fps: (count.frames + 1) / (now - count.first),
             width: frame.width, height: frame.height, estimatedGaps: gaps })
           counters.setBlocking({ first: now, last: now, frames: 0, gaps: 0 })
@@ -198,6 +198,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
     <View style={live.left}>
       <Label>{camera.device.name}</Label>
       <Heading>{monitoring ? 'Monitoring race' : link.race?.status === 'configured' ? 'Preparing race' : 'Camera standby'}</Heading>
+      {!hasPermission && <Button title="Allow camera access" primary onPress={() => { void requestPermission() }} />}
       <View style={live.preview} onLayout={event => {
         const { width, height } = event.nativeEvent.layout
         setPreviewSize(previous => previous.width === width && previous.height === height ? previous : { width, height })
@@ -215,7 +216,6 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
           points={boundaryPoints} editing={calibrating && !monitoring} onPoint={point => setDraft(previous =>
             previous.length < 3 ? [...previous, point] : [point])} />}
       </View>
-      {!hasPermission && <Button title="Allow camera access" primary onPress={() => { void requestPermission() }} />}
       {hasPermission && !cameraDevice && <Copy>The rear camera is unavailable.</Copy>}
       <Copy>Paired · {offline ? 'Offline test' : device.debug ? link.status : 'Camera setup'}</Copy>
       {!!link.race && <Copy>{link.race.distance_m} m · {link.race.race_type === 'laps' ? 'Lap race' : 'Single finish'}</Copy>}
@@ -233,7 +233,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
         void cameraRef.current?.resetFocus().catch(() => setMessage('Could not reset focus.'))
       }} />}
       <Copy>Automatic exposure · {pending} pending</Copy>
-      {device.debug && <Panel>
+      {device.debug && hasPermission && <Panel>
         <Label>Camera diagnostics</Label>
         <Copy>Requested {requestedRate} FPS · Selected {selectedRate ?? '—'} FPS</Copy>
         <Copy>{sample ? 'Delivered ' + sample.fps.toFixed(1) + ' FPS · ' + sample.width + '×' + sample.height +

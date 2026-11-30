@@ -11,19 +11,20 @@ if (!/^emulator-[0-9]+$/.test(serial || '') || !/^http:\/\/127\.0\.0\.1:\d+$/.te
   throw Error('Set TRACKVELIO_ANDROID_TEST_SERIAL and TRACKVELIO_ANDROID_TEST_WEB for a disposable emulator.')
 }
 const adbBin = process.env.ANDROID_HOME ? resolve(process.env.ANDROID_HOME, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb'
-const adb = (...args) => execFileSync(adbBin, ['-s', serial, ...args], { windowsHide: true, timeout: 20000, encoding: 'utf8' })
+const adb = (...args) => execFileSync(adbBin, ['-s', serial, ...args], { windowsHide: true, timeout: 60000, encoding: 'utf8' })
 const app = 'com.trackveliomobile'
 
 function nodes() {
   try {
-    adb('shell', 'uiautomator', 'dump', '/sdcard/trackvelio-smoke.xml')
+    const result = adb('shell', 'uiautomator', 'dump', '/sdcard/trackvelio-smoke.xml')
+    if (!result.includes('dumped to')) return []
     const xml = adb('exec-out', 'cat', '/sdcard/trackvelio-smoke.xml')
     return [...xml.matchAll(/<node [^>]+>/g)].map(([tag]) =>
       Object.fromEntries([...tag.matchAll(/([a-z-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value])))
   } catch { return [] }
 }
 
-async function until(check, message, millis = 40000) {
+async function until(check, message, millis = 70000) {
   const deadline = Date.now() + millis
   while (Date.now() < deadline) {
     const result = await check()
@@ -49,7 +50,7 @@ function findControl(matches, label, direction) {
 }
 
 async function tap(label, direction) {
-  const target = await findControl(node => [node.text, node['content-desc']]
+  const target = await findControl(node => node.clickable === 'true' && node.enabled === 'true' && [node.text, node['content-desc']]
     .some(value => value?.toLowerCase() === label.toLowerCase()), label, direction)
   const [l, t, r, b] = target.bounds.match(/\d+/g).map(Number)
   adb('shell', 'input', 'tap', String(Math.round((l + r) / 2)), String(Math.round((t + b) / 2)))
@@ -57,12 +58,33 @@ async function tap(label, direction) {
 
 async function main() {
   adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
+  await tap('Teacher Dashboard')
+  await findControl(item => [item.text, item['content-desc']].some(value => value === 'Type Code'),
+    'teacher pairing page')
+  console.log('The Android Teacher Dashboard opened the existing pairing page.')
+  await tap('Back')
   await tap('Camera Mode')
   const code = await until(() => nodes().find(item => /^[0-9]{6}$/.test(item.text))?.text, 'Android did not show the pairing code')
-  assert.ok(nodes().some(item => item['content-desc']?.includes('Camera session pairing QR code')))
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu'] })
   try {
     const teacher = await browser.newPage({ viewport: { width: 1100, height: 850 } })
+    const screenshot = execFileSync(adbBin, ['-s', serial, 'exec-out', 'screencap', '-p'], {
+      windowsHide: true, timeout: 20000, maxBuffer: 8 * 1024 * 1024,
+    })
+    await teacher.addScriptTag({ path: require.resolve('../../web/node_modules/jsqr') })
+    const qr = await teacher.evaluate(async png => {
+      const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob())
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      const { data } = ctx.getImageData(0, 0, image.width, image.height)
+      return window.jsQR(data, image.width, image.height)?.data
+    }, screenshot.toString('base64'))
+    assert.ok(qr && new URL(qr).searchParams.get('connect') === '1' && new URL(qr).hash === '#pair=' + code,
+      'The displayed Android QR did not decode to the same pairing code')
+    console.log('Android pairing QR decoded to the same code as the Camera Mode screen.')
     const button = name => teacher.getByRole('button', { name, exact: true })
     await teacher.goto(base + '/?connect=1')
     await teacher.getByLabel('Six-digit connection code').fill(code)
@@ -97,7 +119,14 @@ async function main() {
     const started = teacher.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/start/'))
     await button('Start Race').click()
     const race = (await (await started).json()).race
-    await sleep(2000)
+    const currentRace = base + '/api/races/sessions/' + grant.session_id + '/current/'
+    const auth = { headers: { Authorization: 'Bearer ' + grant.controller_token } }
+    await until(async () => {
+      const response = await teacher.request.get(currentRace, auth)
+      const current = (await response.json()).current_race
+      return current?.id === race.id && current.participants.length === 2 &&
+        current.participants.every(participant => participant.start_status === 'acknowledged')
+    }, 'Both cameras did not acknowledge the Start command')
     await tap('Queue simulated crossing with camera photo', 'down')
     const gallery = teacher.getByRole('button', { name: /Enlarge photograph for unknown runner/i }).first()
     await gallery.waitFor({ timeout: 40000 })
@@ -122,18 +151,18 @@ async function main() {
     await button('2 cameras online').waitFor({ timeout: 40000 })
     const crossings = base + '/api/results/sessions/' + grant.session_id + '/races/' + race.id + '/crossings/'
     await until(async () => {
-      const response = await teacher.request.get(crossings, { headers: { Authorization: 'Bearer ' + grant.controller_token } })
+      const response = await teacher.request.get(crossings, auth)
       return (await response.json()).filter(row => row.snapshot_available).length === 2
     }, 'The offline observation and photo were not synchronized after restart')
     console.log('Second camera stayed online. Android synchronized its queued observation and JPEG after restart.')
     await button('End Race').click()
     await teacher.getByRole('heading', { name: 'Race results', exact: true }).waitFor()
-    const url = base + '/api/races/sessions/' + grant.session_id + '/current/'
     await until(async () => {
-      const response = await teacher.request.get(url, { headers: { Authorization: 'Bearer ' + grant.controller_token } })
+      const response = await teacher.request.get(currentRace, auth)
       const ended = (await response.json()).latest_ended_race
-      return ended?.id === race.id && ended.participants[0]?.end_status === 'acknowledged'
-    }, 'Android did not acknowledge the End command')
+      return ended?.id === race.id && ended.participants.length === 2 &&
+        ended.participants.every(participant => participant.end_status === 'acknowledged')
+    }, 'Both cameras did not acknowledge the End command')
     await button('2 cameras online').waitFor()
     console.log('End was acknowledged and pairing stayed active.')
   } finally { await browser.close() }

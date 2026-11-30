@@ -23,13 +23,13 @@ cd android
 adb install -r .\app\build\outputs\apk\debug\app-debug.apk
 ```
 
-For Wi-Fi, start Django and Vite on a reachable address. Add the laptop's Wi-Fi IP to `TRACKVELIO_ALLOWED_HOSTS` and set the exact dashboard origin in `TRACKVELIO_WS_ORIGINS`. Supply both addresses when building and replace the example IP with your laptop's IP.
+For Wi-Fi, use `manage.py runserver 0.0.0.0:8000` from `backend` and `npm.cmd run dev -- --host 0.0.0.0` from `apps/web`. Add the laptop's Wi-Fi IP to `TRACKVELIO_ALLOWED_HOSTS` and set the exact dashboard origin in `TRACKVELIO_WS_ORIGINS`. Check that the phone can open the dashboard at the Wi-Fi address. Supply both addresses when building and replace the example IP with your laptop's IP.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug '-Ptrackvelio.apiUrl=http://192.168.1.23:8000' '-Ptrackvelio.controllerUrl=http://192.168.1.23:5173'
 ```
 
-Gradle can target ARM64 and x86-64. Use `-PreactNativeArchitectures=x86_64` for an emulator-only build. The APK bundles JavaScript. Filter Android Studio Logcat on `com.trackveliomobile`. Release networking requires HTTPS.
+Gradle can target ARM64 and x86-64. Use `-PreactNativeArchitectures=arm64-v8a` for an ARM64 phone build or `-PreactNativeArchitectures=x86_64` for an x86-64 emulator. The debug APK bundles JavaScript and runs without Metro. Filter Android Studio Logcat on `com.trackveliomobile`. Release networking requires HTTPS.
 
 ### Local pose model
 
@@ -47,6 +47,19 @@ From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the 
 VisionCamera exposes a raw sensor timestamp for Android analysis frames. Still-photo diagnostics use a separate host-clock callback timestamp with a provisional server clock midpoint and unknown uncertainty. [VisionCamera Frame Output](https://visioncamera.margelo.com/docs/frame-output) · [LiteRT](https://developers.google.com/edge/litert/android) · [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)
 
 The installed Android Frame Output leaves the frame-drop callback unimplemented. The diagnostics estimate gaps from delivered sensor timestamps and the negotiated FPS. Slow exposure can cause a gap, so the estimate cannot distinguish a slow camera from dropped analysis frames.
+
+### Automated emulator check
+
+Use a disposable emulator with a virtual rear camera. Connect it to a fresh local Django database and private media directory. Install the debug APK, reverse the two ports as shown above, and start Django and Vite. Install the existing web dependencies and use Chrome for the separate teacher browser.
+
+From the repository root in PowerShell, substitute your emulator serial and the address Chrome uses for Vite. Set `TRACKVELIO_ANDROID_TEST_MODEL` to `1` when the APK includes the pose asset.
+
+```powershell
+$env:TRACKVELIO_ANDROID_TEST_SERIAL = 'emulator-5554'
+$env:TRACKVELIO_ANDROID_TEST_WEB = 'http://127.0.0.1:5173'
+$env:TRACKVELIO_ANDROID_TEST_MODEL = '1'
+node apps/mobile/tests/android-smoke.cjs
+```
 
 ### Evidence retention
 
