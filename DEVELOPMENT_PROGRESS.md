@@ -16,7 +16,7 @@ The React Native work is on `codex/mobile-edge`. Commit `614021e` preserves the 
 | --- | --- |
 | 2. React Native foundation | Roles, Android Keystore-backed camera credentials, code/QR pairing, and authenticated race socket are implemented. TypeScript and protocol tests pass. Native launch and real pairing require the new APK test. |
 | 3. VisionCamera | Rear preview, permissions and lifecycle, frame-rate negotiation, frame telemetry, focus, photo capture and SQLite queue are implemented. Verify new-app capture, dashboard delivery and restart recovery. |
-| 4. Model evaluation | Evaluated the Apache-2.0 MoveNet MultiPose Lightning FP16 candidate on licensed running footage. A final model comparison still needs representative calibrated finish footage, annotation and the target phones. |
+| 4. Model evaluation | Compared MoveNet MultiPose Lightning FP16, YOLOv8n-pose and YOLO11n-pose on licensed running footage with two CPU threads. YOLO11n-pose detected people in 115 of 120 sampled Runners frames. A final selection still needs annotated finish footage, export verification and target-device measurements. |
 | 5. Android inference | LiteRT CPU inference and bundled ML Kit OCR are wired to a camera-photograph diagnostic. Continuous inference and a sensor-timestamped evidence buffer remain to be integrated. |
 | 6. Tracking and OCR | Timestamp-aware two-pass association and conservative bib voting passed unit tests. Integrate them into the continuous inference path and measure bib accuracy and identity swaps. |
 | 7. Calibration and crossing | The preview marks the monitored boundary and approach side. Unit tests cover leading-torso crossing candidates. Verify preview-to-frame mapping and actual finish-plane alignment. |

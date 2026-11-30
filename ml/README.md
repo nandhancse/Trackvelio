@@ -19,15 +19,17 @@ Run `node ml/evaluate_tracks.mjs runtime/poses.jsonl --boundary=x1,y1,x2,y2,appr
 
 ## Measured on the development laptop
 
-Two LiteRT CPU threads with the XNNPACK delegate, confidence threshold 0.35 and one warm-up invocation. The computer has integrated AMD graphics. Each row uses 120 sampled frames. The table reports model inference only. The script also reports resizing and decoding separately.
+Two CPU threads, a confidence threshold of 0.35 and one warm-up invocation. MoveNet ran through LiteRT with XNNPACK. The original YOLO weights ran through PyTorch 2.9.1 CPU and Ultralytics 8.3.253. Each row uses 120 sampled frames. The script measures inference separately from resizing and decoding. Android builds and other work shared the host during parts of the tests.
 
-| Footage | Input | Frames with a detection | Frames with multiple detections | Median inference | p95 inference |
-| --- | --- | --- | --- | --- | --- |
-| Runners, stride 4 | 256×256 | 6 / 120 | 0 / 120 | 48.37 ms | 69.35 ms |
-| Runners, stride 4 | 320×320 | 34 / 120 | 15 / 120 | 72.12 ms | 126.27 ms |
-| 100 metres hurdles, stride 5 | 256×256 | 38 / 120 | 8 / 120 | 66.25 ms | 97.74 ms |
+| Model | Footage | Input | Frames with a detection | Frames with multiple detections | Median inference | p95 inference |
+| --- | --- | --- | --- | --- | --- | --- |
+| MoveNet MultiPose | Runners, stride 4 | 256×256 | 6 / 120 | 0 / 120 | 48.37 ms | 69.35 ms |
+| MoveNet MultiPose | Runners, stride 4 | 320×320 | 34 / 120 | 15 / 120 | 72.12 ms | 126.27 ms |
+| MoveNet MultiPose | 100 metres hurdles, stride 5 | 256×256 | 38 / 120 | 8 / 120 | 66.25 ms | 97.74 ms |
+| YOLOv8n-pose | Runners, stride 4 | 320×320 | 95 / 120 | 72 / 120 | 128.90 ms | 295.03 ms |
+| YOLO11n-pose | Runners, stride 4 | 320×320 | 115 / 120 | 88 / 120 | 74.35 ms | 117.80 ms |
 
-The samples lack ground-truth labels, so these are frame-level detection counts and latency measurements. Increasing the resolution detected people in more sampled frames on the first clip and raised inference latency. The final selection requires finish-line recordings with labeled runners and torso points, including occlusion and adjacent lanes. Physical-device FPS, accuracy, GPU and NPU acceleration, battery and heat remain unmeasured.
+The clips lack ground-truth labels, so the frame counts cannot establish precision or recall. YOLO11n-pose reported detections in the most sampled Runners frames. The final selection requires finish-line recordings with labeled runners and torso points, including occlusion and adjacent lanes. Physical-device FPS, accuracy, GPU and NPU acceleration, battery and heat remain unmeasured.
 
 To measure accuracy against independent labels, pass `--annotations runtime/annotations.jsonl`. Use one row per annotated frame with `frame` and `people`. For each person, supply a normalized `box` in left, top, right, bottom order and a 17-element COCO `keypoints` array of normalized `[x, y]` pairs or `null` for unmarked points. Use an empty array to annotate a frame without runners. The report matches boxes at 0.5 intersection-over-union and reports missed people, false positives, and shoulder/hip error in normalized image coordinates.
 
@@ -36,9 +38,14 @@ To measure accuracy against independent labels, pass `--annotations runtime/anno
 
 ## Candidate comparison and export
 
-With licensed local YOLOv8n-pose and YOLO11n-pose checkpoints, run `evaluate_video.py --engine yolo --size 320 --device cpu` on the same clips and then use `--device 0` on the RTX laptop. The script accepts an annotated-overlay destination and records normalized landmarks. Use the same input size, threshold and sampling for each candidate. Annotate target runner positions independently before measuring missed runners, false detections or keypoint error.
+Use a separate research environment for YOLO. The measured CPU run used `pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1` followed by `pip install ultralytics==8.3.253`. Set `YOLO_CONFIG_DIR` to an existing local directory for the experiment. Run `evaluate_video.py --engine yolo --size 320 --device cpu` with the two pinned checkpoints. Use the same input size, threshold and sampling for each candidate. [Ultralytics pretrained weights](https://github.com/ultralytics/assets/releases/tag/v8.3.0)
 
-`export_yolo_pose.py` accepts a local checkpoint and exports FP32, FP16 or INT8 in the installed Ultralytics environment. INT8 requires a dataset YAML with authorized representative data. Validate conversion by running the original and converted model on the same images and comparing boxes, keypoints and scores. YOLO evaluation and export are pending. Ultralytics documents AGPL and separate commercial terms for its code and models. This branch includes the optional tooling and uses the separately licensed MoveNet model for the diagnostic. [Ultralytics license terms](https://www.ultralytics.com/license)
+| Checkpoint file | Bytes | SHA-256 |
+| --- | --- | --- |
+| `yolov8n-pose.pt` | 6,832,633 | `c6fa93dd1ee4a2c18c900a45c1d864a1c6f7aba75d84f91648a30b7fb641d212` |
+| `yolo11n-pose.pt` | 6,255,593 | `869e83fcdffdc7371fa4e34cd8e51c838cc729571d1635e5141e3075e9319dc0` |
+
+`export_yolo_pose.py` accepts a local checkpoint and exports FP32, FP16 or INT8 in the installed Ultralytics environment. INT8 requires a dataset YAML with authorized representative data. Validate conversion by running the original and converted model on the same images and comparing boxes, keypoints and scores. Export parity and RTX benchmarking remain pending. Ultralytics documents AGPL and separate commercial terms for its code and models. This branch uses the separately licensed MoveNet model for the Android diagnostic and keeps YOLO weights in the research environment. [Ultralytics license terms](https://www.ultralytics.com/license)
 
 ## Dependencies
 

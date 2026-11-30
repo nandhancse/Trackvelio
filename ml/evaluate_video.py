@@ -65,15 +65,18 @@ class MoveNet:
 
 
 class Yolo:
-    def __init__(self, weights, image_size, device):
+    def __init__(self, weights, image_size, device, threads):
+        import torch
         from ultralytics import YOLO
 
+        torch.set_num_threads(threads)
         self.engine = YOLO(str(weights), task="pose")
         self.size = image_size
         self.device = device
 
     def predict(self, bgr, confidence):
-        result, = self.engine.predict(bgr, imgsz=self.size, conf=confidence, device=self.device, verbose=False)
+        result, = self.engine.predict(bgr, imgsz=self.size, conf=confidence, device=self.device,
+                                      rect=False, verbose=False)
         boxes = result.boxes.xyxyn.cpu().numpy()
         box_scores = result.boxes.conf.cpu().numpy()
         points = result.keypoints.xyn.cpu().numpy()
@@ -174,9 +177,11 @@ def main():
         parser.error("Pass an authorized video and an existing local model file.")
     if args.size < 32 or args.size % 32 or min(args.threads, args.stride, args.limit) < 1:
         parser.error("Use a positive thread count, stride and limit, and a size divisible by 32.")
+    if not 0 <= args.confidence <= 1:
+        parser.error("Confidence must be between zero and one.")
     cv2.setNumThreads(1)
     engine = MoveNet(args.weights, args.size, args.threads) if args.engine == "movenet" else (
-        Yolo(args.weights, args.size, args.device))
+        Yolo(args.weights, args.size, args.device, args.threads))
     cap = cv2.VideoCapture(str(args.video))
     if not cap.isOpened():
         raise ValueError("Could not open the video.")
