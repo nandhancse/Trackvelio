@@ -29,6 +29,8 @@ Two LiteRT CPU threads with the XNNPACK delegate, confidence threshold 0.35 and 
 
 The samples lack ground-truth labels, so these are frame-level detection counts and latency measurements. Increasing the resolution detected people in more sampled frames on the first clip and raised inference latency. The final selection requires finish-line recordings with labeled runners and torso points, including occlusion and adjacent lanes. Physical-device FPS, accuracy, GPU and NPU acceleration, battery and heat remain unmeasured.
 
+To measure accuracy against independent labels, pass `--annotations runtime/annotations.jsonl`. Use one row per annotated frame with `frame` and `people`. For each person, supply a normalized `box` in left, top, right, bottom order and a 17-element COCO `keypoints` array of normalized `[x, y]` pairs or `null` for unmarked points. Use an empty array to annotate a frame without runners. The report matches boxes at 0.5 intersection-over-union and reports missed people, false positives, and shoulder/hip error in normalized image coordinates.
+
 - **Runners** by Evworo, CC BY-SA 3.0. Used locally as supplied. [Source and license](https://commons.wikimedia.org/wiki/File:Runners.webm)
 - **100 metres hurdles** by FISUTV, CC BY 3.0. Used locally as supplied. [Source and license](https://commons.wikimedia.org/wiki/File:100_metres_hurdles.webm)
 

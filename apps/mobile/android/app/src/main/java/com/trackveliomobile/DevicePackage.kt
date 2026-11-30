@@ -99,7 +99,7 @@ internal class DeviceModule(private val context: ReactApplicationContext) : Reac
 
     @ReactMethod
     fun copy(text: String, promise: Promise) {
-        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("TrackVelio", text))
         promise.resolve(null)
     }

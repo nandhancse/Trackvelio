@@ -145,9 +145,24 @@ internal class PoseEngine(context: Context) : AutoCloseable {
         }
         val raw = requireNotNull(BitmapFactory.decodeFile(file.absolutePath, options))
         val transform = Matrix()
-        val exif = ExifInterface(file.absolutePath)
-        if (exif.isFlipped) transform.postScale(-1f, 1f)
-        transform.postRotate(exif.rotationDegrees.toFloat())
+        val orientation = ExifInterface(file.absolutePath).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL,
+        )
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f, -1f)
+            ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(270f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                transform.setRotate(90f)
+                transform.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                transform.setRotate(270f)
+                transform.postScale(-1f, 1f)
+            }
+        }
         if (transform.isIdentity) return raw
         return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, transform, true).also {
             if (it !== raw) raw.recycle()

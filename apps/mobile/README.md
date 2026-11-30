@@ -45,3 +45,7 @@ From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the 
 6. On each intended phone, test sustained 30 and 60 FPS where supported. Record delivered FPS, drops, memory from `adb shell dumpsys meminfo com.trackveliomobile`, battery and thermal changes. Use authorized race video and independently annotated crossings for accuracy tests.
 
 VisionCamera exposes a raw sensor timestamp for Android analysis frames. Still-photo diagnostics use a separate host-clock callback timestamp with a provisional server clock midpoint and unknown uncertainty. [VisionCamera Frame Output](https://visioncamera.margelo.com/docs/frame-output) · [LiteRT](https://developers.google.com/edge/litert/android) · [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)
+
+### Evidence retention
+
+Use authorized footage and store test media in a separate local Django database and private media directory. Document who can review evidence and how long to keep it before collecting participant photographs. Remove disposable test media after verification. Preserve unsent files on each Android device until the server confirms both the observation and its JPEG. Clearing Android app data removes this camera's pairing and all unsent evidence. The backend's protected photo and history endpoints remain the access point for teacher review.

@@ -102,6 +102,59 @@ def summary(values):
             "p95_ms": round(sorted_values[int(0.95 * (len(values) - 1))], 2)}
 
 
+def box_iou(left, right):
+    x1 = max(left[0], right[0])
+    y1 = max(left[1], right[1])
+    x2 = min(left[2], right[2])
+    y2 = min(left[3], right[3])
+    overlap = max(0, x2 - x1) * max(0, y2 - y1)
+    if not overlap:
+        return 0.0
+    area = lambda box: (box[2] - box[0]) * (box[3] - box[1])
+    return overlap / (area(left) + area(right) - overlap)
+
+
+def score_annotations(records, truth):
+    annotated_frames = 0
+    matches = missed = false_positives = missing_points = 0
+    torso_errors = []
+    for record in records:
+        expected = truth.get(record["frame"])
+        if expected is None:
+            continue
+        annotated_frames += 1
+        actual = record["people"]
+        ranked = sorted(((box_iou(label["box"], detection["box"]), i, j)
+                         for i, label in enumerate(expected) for j, detection in enumerate(actual)), reverse=True)
+        matched_labels, matched_detections = set(), set()
+        for iou, i, j in ranked:
+            if iou < 0.5:
+                break
+            if i in matched_labels or j in matched_detections:
+                continue
+            matched_labels.add(i)
+            matched_detections.add(j)
+            label, detection = expected[i], actual[j]
+            for index in (5, 6, 11, 12):
+                point = label["keypoints"][index]
+                if point is None:
+                    continue
+                x, y, confidence = detection["keypoints"][index]
+                if confidence < 0.3:
+                    missing_points += 1
+                else:
+                    torso_errors.append(float(np.hypot(x - point[0], y - point[1])))
+        matches += len(matched_labels)
+        missed += len(expected) - len(matched_labels)
+        false_positives += len(actual) - len(matched_detections)
+    if not annotated_frames:
+        raise ValueError("The supplied annotations do not overlap the sampled frames.")
+    return {"annotated_frames": annotated_frames, "matched_people": matches, "missed_people": missed,
+            "false_positives": false_positives, "matched_torso_points": len(torso_errors),
+            "missing_matched_torso_points": missing_points,
+            "median_torso_error_normalized": statistics.median(torso_errors) if torso_errors else None}
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
@@ -115,6 +168,7 @@ def main():
     parser.add_argument("--confidence", type=float, default=0.35)
     parser.add_argument("--records", type=Path)
     parser.add_argument("--overlay", type=Path)
+    parser.add_argument("--annotations", type=Path)
     args = parser.parse_args()
     if not args.video.is_file() or not args.weights.is_file():
         parser.error("Pass an authorized video and an existing local model file.")
@@ -163,14 +217,22 @@ def main():
     if args.records:
         args.records.write_text("\n".join(json.dumps(frame) for frame in records) + "\n", encoding="utf-8")
     pre, model, post = zip(*timings, strict=True)
-    print(json.dumps({
+    report = {
         "engine": args.engine, "model_bytes": args.weights.stat().st_size,
         "sha256": hashlib.sha256(args.weights.read_bytes()).hexdigest(), "input_size": args.size,
         "frames": len(records), "reported_video_fps": reported_fps, "stride": args.stride,
         "with_detections": sum(bool(row["people"]) for row in records),
         "with_multiple_detections": sum(len(row["people"]) > 1 for row in records),
         "preprocess": summary(pre), "inference": summary(model), "postprocess": summary(post),
-    }, indent=2))
+    }
+    if args.annotations:
+        annotations = [json.loads(line) for line in args.annotations.read_text(encoding="utf-8").splitlines()
+                       if line.strip()]
+        truth = {row["frame"]: row["people"] for row in annotations}
+        if len(truth) != len(annotations):
+            raise ValueError("Each annotated frame must appear once.")
+        report["accuracy"] = score_annotations(records, truth)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

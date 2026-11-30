@@ -86,6 +86,12 @@ Use event IDs to apply retries once. Keep unacknowledged results and evidence on
 
 ## AI and field validation
 
+The React Native Android app connects through the existing Django session and race endpoints. Android Keystore encrypts its saved camera credential, and the local SQLite outbox keeps a capture until both the observation and its JPEG are acknowledged. The Teacher Dashboard uses the existing browser application and persistent Django race history. [Android implementation](../apps/mobile/README.md)
+
+VisionCamera negotiates the rear preview and analysis outputs together. The analysis worklet counts frames and releases ImageProxy-backed resources after each callback. The still-photo diagnostic runs MoveNet and bundled ML Kit on the Android device. It crops around shoulder and hip landmarks and displays potential bib strings. A single reading stays a candidate. The offline tracking and crossing tools use the same normalized pose convention and retain temporary identities only while observations can plausibly be associated. [Model evaluation](../ml/README.md)
+
+The mobile calibration preview marks a torso-height boundary and the approach side. The replay algorithm checks direction and interpolation using neighboring capture timestamps and flags its candidates for review. Real scoring requires mapping the preview geometry into sensor-frame coordinates and validating the boundary for each monitored lane. A ground-plane transform would bias torso positions above the track. Camera movement, large timestamp gaps, and unresolved close finishes require review.
+
 - Test how diagonal camera placement affects chest number readability and the physical finish plane before choosing the angle. Validate across lanes. Pose landmarks locate the torso region, while a separate contour estimate must find the leading edge.
 - Evaluate on-device OCR using crops around shoulders and hips, sampling useful frames and comparing repeated readings. Test unreadable and duplicate numbers. ByteTrack handles nearby frames. Full-lap identity after a runner leaves view needs verified number evidence or an explicitly uncertain fallback.
 - Benchmark capture with recording and analysis on the actual target phone. Track sustained FPS, dropped frames, close finishes, replay quality, OCR and laps, battery, heat, and crossing-to-dashboard latency. Check runtime, model weights, and dataset rights before distribution.
