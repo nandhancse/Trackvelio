@@ -1,0 +1,42 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+react {
+    // Package JavaScript in debug APKs for Wi-Fi and emulator testing without Metro.
+    debuggableVariants = []
+    autolinkLibrariesWithApp()
+}
+
+android {
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace "com.trackveliomobile"
+    defaultConfig {
+        applicationId "com.trackveliomobile"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "0.1.0"
+        buildConfigField "String", "API_URL", groovy.json.JsonOutput.toJson(
+            providers.gradleProperty("trackvelio.apiUrl").getOrElse("http://127.0.0.1:8000"))
+        buildConfigField "String", "CONTROLLER_URL", groovy.json.JsonOutput.toJson(
+            providers.gradleProperty("trackvelio.controllerUrl").getOrElse("http://127.0.0.1:5173"))
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    def weightsDir = providers.gradleProperty("trackvelio.modelDir").orNull
+    if (weightsDir != null) sourceSets.main.assets.srcDir(weightsDir)
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+    implementation("com.google.ai.edge.litert:litert:2.4.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+}

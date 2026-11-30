@@ -1,0 +1,40 @@
+{
+  "name": "TrackVelioMobile",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "android": "react-native run-android",
+    "start": "react-native start",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-nitro-image": "0.15.2",
+    "react-native-nitro-modules": "0.37.2",
+    "react-native-qrcode-svg": "6.3.56",
+    "react-native-safe-area-context": "^5.5.2",
+    "react-native-svg": "15.16.1",
+    "react-native-url-polyfill": "4.0.0",
+    "react-native-vision-camera": "5.2.5",
+    "react-native-vision-camera-worklets": "5.2.5",
+    "react-native-webview": "14.0.1",
+    "react-native-worklets": "0.14.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/preset-env": "^7.25.3",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "20.2.0",
+    "@react-native-community/cli-platform-android": "20.2.0",
+    "@react-native/babel-preset": "0.88.1",
+    "@react-native/metro-config": "0.88.1",
+    "@react-native/typescript-config": "0.88.1",
+    "@types/react": "^19.2.0",
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">= 22.11.0"
+  }
+}

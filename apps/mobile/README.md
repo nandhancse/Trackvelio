@@ -1,0 +1,47 @@
+# TrackVelio React Native for Android
+
+The app opens Camera Mode or the existing Teacher Dashboard. The teacher uses the same responsive dashboard in an Android WebView or a normal browser. The separate Kotlin CameraX app is in `apps/android`.
+
+## Setup
+
+Install Node 22.18 or newer, JDK 21, Android Platform and Build Tools 37, NDK 27.1.12297006, CMake 3.22.1 and Android Platform Tools. Set `JAVA_HOME` and `ANDROID_HOME`, run `npm.cmd ci` from `apps/mobile` and open `apps/mobile/android` in Android Studio. [React Native setup](https://reactnative.dev/docs/set-up-your-environment)
+
+```powershell
+npm.cmd run typecheck
+npm.cmd test
+```
+
+## Build and install
+
+Start the Django API on port 8000 and Vite on port 5173. The default Android debug configuration uses the forwarded localhost ports. [Backend setup](../../backend/README.md) · [Web setup](../../README.md#website-preview)
+
+```powershell
+adb reverse tcp:8000 tcp:8000
+adb reverse tcp:5173 tcp:5173
+cd android
+.\gradlew.bat :app:assembleDebug
+adb install -r .\app\build\outputs\apk\debug\app-debug.apk
+```
+
+For Wi-Fi, start Django and Vite on a reachable address. Add the laptop's Wi-Fi IP to `TRACKVELIO_ALLOWED_HOSTS` and set the exact dashboard origin in `TRACKVELIO_WS_ORIGINS`. Supply both addresses when building and replace the example IP with your laptop's IP.
+
+```powershell
+.\gradlew.bat :app:assembleDebug '-Ptrackvelio.apiUrl=http://192.168.1.23:8000' '-Ptrackvelio.controllerUrl=http://192.168.1.23:5173'
+```
+
+Gradle can target ARM64 and x86-64. Use `-PreactNativeArchitectures=x86_64` for an emulator-only build. The APK bundles JavaScript. Filter Android Studio Logcat on `com.trackveliomobile`. Release networking requires HTTPS.
+
+### Local pose model
+
+From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the verified Google model in the ignored runtime directory. Pass `-Ptrackvelio.modelDir=<absolute path to runtime/mobile-models/android-assets>` to Gradle to include the 9.6 MB asset and enable the camera-photograph diagnostic. [Model benchmark and license](../../ml/README.md)
+
+## Phone validation
+
+1. Pair from Camera Mode using the six digits, the phone's system camera to open the QR link, or the teacher's scanner on a secure origin. Add a second camera from the dashboard header.
+2. Grant camera permission and verify the rear landscape preview, negotiated resolution, delivered FPS and focus. Confirm Home releases the rear camera. The VisionCamera Android path uses automatic exposure and metering. The Kotlin reference provides its own Camera2 exposure controls.
+3. Mark the torso-height boundary and approach direction. Check the markings again after moving the mount. The marks are stored for the current preview and used for visual review.
+4. If the model is available, use **Analyze a camera photo**. Compare pose counts and possible bib strings with the original image. Record inference and OCR latency in daylight and under occlusion.
+5. Start a race and queue a simulated diagnostic observation with a JPEG. Open the original in the teacher dashboard. Repeat offline and after restarting Android, then End and check pairing. Unclassified diagnostics are excluded from automatic scoring.
+6. On each intended phone, test sustained 30 and 60 FPS where supported. Record delivered FPS, drops, memory from `adb shell dumpsys meminfo com.trackveliomobile`, battery and thermal changes. Use authorized race video and independently annotated crossings for accuracy tests.
+
+VisionCamera exposes a raw sensor timestamp for Android analysis frames. Still-photo diagnostics use a separate host-clock callback timestamp with a provisional server clock midpoint and unknown uncertainty. [VisionCamera Frame Output](https://visioncamera.margelo.com/docs/frame-output) · [LiteRT](https://developers.google.com/edge/litert/android) · [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)

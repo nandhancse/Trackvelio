@@ -1,0 +1,261 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AppState, ScrollView, StyleSheet, View } from 'react-native'
+import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput,
+  usePhotoOutput, type CameraRef } from 'react-native-vision-camera'
+import { createSynchronizable, scheduleOnRN } from 'react-native-worklets'
+import type { Calibration, Point } from '../analysis/geometry'
+import { CalibrationControls, CalibrationOverlay } from '../calibration/FinishBoundary'
+import { Button, Copy, Heading, Label, Panel, ink, styles } from '../components/ui'
+import { activeRace } from '../services/api'
+import { device } from '../services/device'
+import { scopeFor, syncEvidence } from '../services/outbox'
+import type { CameraSession } from '../services/protocol'
+import { useRaceConnection } from '../services/useRaceConnection'
+
+type Sample = { fps: number; width: number; height: number; drops: number }
+type Clock = { raceId: string; sampledAtMs: number; utcMs: number; roundTripMs: number }
+type Inspection = { people: { possible_number?: string }[]; inference_ms: number; decode_ocr_ms: number }
+
+export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked: () => void }) {
+  const { hasPermission, requestPermission } = useCameraPermission()
+  const cameraDevice = useCameraDevice('back')
+  const cameraRef = useRef<CameraRef>(null)
+  const [currentAppState, setAppState] = useState(AppState.currentState)
+  const [prefer60, setPrefer60] = useState(true)
+  const [selectedRate, setSelectedRate] = useState<number>()
+  const [sample, setSample] = useState<Sample>()
+  const [previewReady, setPreviewReady] = useState(false)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [pending, setPending] = useState(0)
+  const [poseReady, setPoseReady] = useState(false)
+  const [inspection, setInspection] = useState<Inspection>()
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 })
+  const [calibrating, setCalibrating] = useState(false)
+  const [draft, setDraft] = useState<Point[]>([])
+  const [boundary, setBoundary] = useState<Calibration | null>(null)
+  const [generation, restart] = useState(0)
+  const clock = useRef<Clock | null>(null)
+  const scope = scopeFor(camera)
+  const active = currentAppState === 'active' && hasPermission
+  const link = useRaceConnection(camera, active && previewReady && !!sample && !offline && device.debug, pending)
+  const monitoring = link.race?.status === 'running' && active && previewReady && !link.revoked
+  const requestedRate = prefer60 && cameraDevice?.supportsFPS(60) ? 60 : 30
+  const boundaryPoints = calibrating ? draft : boundary ? [boundary.start, boundary.end, boundary.approach] : []
+
+  const counters = useMemo(() => createSynchronizable({ first: 0, frames: 0, drops: 0 }), [])
+  const frames = useFrameOutput({
+    targetResolution: CommonResolutions.FHD_16_9, pixelFormat: 'yuv', dropFramesWhileBusy: true,
+    onFrame(frame) {
+      'worklet'
+      try {
+        const count = counters.getBlocking()
+        const now = frame.timestamp / 1_000_000_000
+        if (count.first === 0 || now < count.first || now - count.first > 4) {
+          counters.setBlocking({ first: now, frames: 0, drops: 0 })
+        } else if (now - count.first >= 1) {
+          scheduleOnRN(setSample, { fps: (count.frames + 1) / (now - count.first),
+            width: frame.width, height: frame.height, drops: count.drops })
+          counters.setBlocking({ first: now, frames: 0, drops: 0 })
+        } else counters.setBlocking({ ...count, frames: count.frames + 1 })
+      } finally {
+        frame.dispose()
+      }
+    },
+    onFrameDropped() {
+      'worklet'
+      const count = counters.getBlocking()
+      counters.setBlocking({ ...count, drops: count.drops + 1 })
+    },
+  })
+  const photos = usePhotoOutput({ targetResolution: CommonResolutions.FHD_16_9, containerFormat: 'jpeg',
+    quality: 0.88, qualityPrioritization: 'speed' })
+  const outputs = useMemo(() => [frames, photos], [frames, photos])
+  const constraints = useMemo(() => [{ fps: requestedRate }, { resolutionBias: frames }], [requestedRate, frames])
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', setAppState)
+    return () => sub.remove()
+  }, [])
+  useEffect(() => {
+    let mounted = true
+    void device.checkPose().then(ready => { if (mounted) setPoseReady(ready) }, () => {})
+    return () => { mounted = false }
+  }, [])
+  useEffect(() => {
+    device.setCameraWindow(true, monitoring)
+    return () => device.setCameraWindow(false, false)
+  }, [monitoring])
+  useEffect(() => { if (link.revoked) revoked() }, [link.revoked, revoked])
+
+  useEffect(() => {
+    if (!active) {
+      setPreviewReady(false)
+      setSample(undefined)
+    }
+  }, [active])
+  useEffect(() => {
+    let enabled = true
+    let timer: ReturnType<typeof setTimeout>
+    let failures = 0
+    async function pump() {
+      try {
+        const progress = link.online && !offline ? await syncEvidence(camera, () => enabled) : false
+        const count = await device.evidenceCount(scope)
+        if (enabled) {
+          setPending(count)
+          failures = 0
+          timer = setTimeout(pump, progress ? 200 : 1500)
+        }
+      } catch {
+        if (enabled) {
+          setMessage('Evidence is saved on this phone. Check the connection to resume uploads.')
+          timer = setTimeout(pump, Math.min(20000, 1000 * 2 ** Math.min(failures++, 5)))
+        }
+      }
+    }
+    void pump()
+    return () => { enabled = false; clearTimeout(timer) }
+  }, [camera, scope, link.online, offline])
+
+  useEffect(() => {
+    const raceId = link.race?.id
+    if (!link.online || !raceId) return
+    let valid = true
+    let timer: ReturnType<typeof setTimeout>
+    async function calibrateClock() {
+      try {
+        const began = await device.sampleClock()
+        const state = await activeRace(camera)
+        const finished = await device.sampleClock()
+        const utcMs = Date.parse(state.server_time)
+        if (valid && raceId && state.current_race?.id === raceId && Number.isFinite(utcMs)) {
+          const candidate = { raceId, sampledAtMs: (began + finished) / 2, utcMs, roundTripMs: finished - began }
+          const prior = clock.current
+          if (!prior || prior.raceId !== raceId || candidate.roundTripMs < prior.roundTripMs ||
+              finished - prior.sampledAtMs > 60000) clock.current = candidate
+        }
+      } finally {
+        if (valid) timer = setTimeout(() => { void calibrateClock().catch(() => {}) }, 8000)
+      }
+    }
+    void calibrateClock().catch(() => {})
+    return () => { valid = false; clearTimeout(timer) }
+  }, [camera, link.online, link.race?.id])
+
+  async function saveTestPhoto() {
+    const race = link.race
+    const anchor = clock.current
+    if (busy || !monitoring || !race || anchor?.raceId !== race.id) {
+      setMessage('Wait for a running race and a server clock sample.')
+      return
+    }
+    setBusy(true)
+    try {
+      const photo = await photos.capturePhotoToFile({}, {})
+      const id = await device.newEventId()
+      const captureMs = photo.timestamp * 1000
+      const utcMs = anchor.utcMs + captureMs - anchor.sampledAtMs
+      const age = Math.abs(captureMs - anchor.sampledAtMs)
+      const payload = {
+        id, device_id: camera.device.device_id, runner_tracking_id: 'camera-diagnostic-' + id,
+        chest_number: null, crossed_at: new Date(utcMs).toISOString(), clock_uncertainty_ms: null,
+        photo_host_timestamp_s: photo.timestamp, photo_orientation: photo.orientation,
+        clock_sample_rtt_ms: anchor.roundTripMs, clock_sample_age_ms: age, passage_id: id, source: 'SIMULATED',
+        crossing_kind: 'unclassified', checkpoint: 'finish', snapshot_expected: true, captured_offline: !link.online,
+      }
+      await device.enqueue(scope, race.id, id, JSON.stringify(payload), photo.filePath)
+      setPending(await device.evidenceCount(scope))
+      setMessage('Simulated observation and camera JPEG saved to the outbox.')
+    } catch (failure) {
+      setMessage(failure instanceof Error ? failure.message : 'Could not save the camera photo.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function inspectPhoto() {
+    setBusy(true)
+    setInspection(undefined)
+    try {
+      const photo = await photos.capturePhotoToFile({}, {})
+      setInspection(JSON.parse(await device.inspectCapture(photo.filePath)) as Inspection)
+    } catch (failure) {
+      setMessage(failure instanceof Error ? failure.message : 'Could not inspect the captured photo.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <ScrollView contentContainerStyle={live.content}>
+    <View style={live.left}>
+      <Label>{camera.device.name}</Label>
+      <Heading>{monitoring ? 'Monitoring race' : link.race?.status === 'configured' ? 'Preparing race' : 'Camera standby'}</Heading>
+      <View style={live.preview} onLayout={event => {
+        const { width, height } = event.nativeEvent.layout
+        setPreviewSize(previous => previous.width === width && previous.height === height ? previous : { width, height })
+      }}>
+        {hasPermission && cameraDevice && <Camera key={generation} ref={cameraRef} style={StyleSheet.absoluteFill}
+          device={cameraDevice} isActive={active} outputs={outputs} constraints={constraints}
+          onPreviewStarted={() => setPreviewReady(true)} onPreviewStopped={() => setPreviewReady(false)}
+          onSessionConfigSelected={config => setSelectedRate(config.selectedFPS)}
+          onError={() => {
+            setPreviewReady(false)
+            if (requestedRate === 60) setPrefer60(false)
+            else setMessage('The camera could not start. Retry initialization.')
+          }} />}
+        {previewReady && <CalibrationOverlay width={previewSize.width} height={previewSize.height}
+          points={boundaryPoints} editing={calibrating} onPoint={point => setDraft(previous =>
+            previous.length < 3 ? [...previous, point] : [point])} />}
+      </View>
+      {!hasPermission && <Button title="Allow camera access" primary onPress={() => { void requestPermission() }} />}
+      {hasPermission && !cameraDevice && <Copy>The rear camera is unavailable.</Copy>}
+      <Copy>Paired · {offline ? 'Offline test' : device.debug ? link.status : 'Camera setup'}</Copy>
+      {!!link.race && <Copy>{link.race.distance_m} m · {link.race.race_type === 'laps' ? 'Lap race' : 'Single finish'}</Copy>}
+    </View>
+    <View style={live.right}>
+      {previewReady && !monitoring && <CalibrationControls points={boundaryPoints} editing={calibrating}
+        setEditing={() => { setDraft([]); setCalibrating(true) }} reset={() => setDraft([])}
+        confirm={value => { setBoundary(value); setCalibrating(false) }} />}
+      {previewReady && cameraDevice?.supportsFocusMetering && <Button title="Focus and lock center" onPress={() => {
+        void cameraRef.current?.focusTo({ x: previewSize.width / 2, y: previewSize.height / 2 },
+          { modes: ['AF'], adaptiveness: 'locked', autoResetAfter: null })
+          .then(() => setMessage('Focus locked.'), () => setMessage('Could not lock focus.'))
+      }} />}
+      {previewReady && cameraDevice?.supportsFocusMetering && <Button title="Reset focus" onPress={() => {
+        void cameraRef.current?.resetFocus().catch(() => setMessage('Could not reset focus.'))
+      }} />}
+      <Copy>Automatic exposure · {pending} pending</Copy>
+      {device.debug && <Panel>
+        <Label>Camera diagnostics</Label>
+        <Copy>Requested {requestedRate} FPS · Selected {selectedRate ?? '—'} FPS</Copy>
+        <Copy>{sample ? 'Delivered ' + sample.fps.toFixed(1) + ' FPS · ' + sample.width + '×' + sample.height +
+          ' · Reported drops ' + sample.drops : 'Waiting for frame measurements'}</Copy>
+        <Copy>{poseReady ? 'Local pose model loaded' : 'Local pose model unavailable'}</Copy>
+        <Button disabled={busy || !poseReady || !previewReady || monitoring} title="Analyze a camera photo"
+          onPress={() => { void inspectPhoto() }} />
+        {inspection && <Copy>{inspection.people.length} detected · Pose {inspection.inference_ms.toFixed(0)} ms ·
+          Decode and OCR {inspection.decode_ocr_ms.toFixed(0)} ms. Possible numbers {inspection.people.map(person =>
+            person.possible_number ?? 'Unknown').join(', ') || 'None'}.</Copy>}
+        <Button disabled={monitoring} title={prefer60 ? 'Prefer 30 FPS' : 'Prefer 60 FPS'} onPress={() => {
+          setPreviewReady(false); setSample(undefined); setPrefer60(value => !value); restart(value => value + 1)
+        }} />
+        <Button disabled={!monitoring || busy} title="Queue simulated crossing with camera photo"
+          onPress={() => { void saveTestPhoto() }} />
+        <Button title={offline ? 'Resume connection' : 'Pause connection for test'} onPress={() => setOffline(value => !value)} />
+      </Panel>}
+      {!!message && <Copy>{message}</Copy>}
+      {hasPermission && !previewReady && <Button title="Retry camera" onPress={() => {
+        setMessage(''); setSample(undefined); restart(value => value + 1)
+      }} />}
+    </View>
+  </ScrollView>
+}
+
+const live = StyleSheet.create({
+  content: { ...styles.content, maxWidth: 1080, flexDirection: 'row', alignItems: 'flex-start' },
+  left: { flex: 1.4, gap: 10 },
+  right: { flex: 1, gap: 10 },
+  preview: { backgroundColor: ink, borderRadius: 20, aspectRatio: 16 / 9, overflow: 'hidden' },
+})
