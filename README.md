@@ -22,6 +22,8 @@ Use `?connect=1&demo=1` on the development server to review simulated pairing wi
 
 ## Android preview
 
+The [React Native Android app](apps/mobile/README.md) adds VisionCamera and local model diagnostics. See [development progress](DEVELOPMENT_PROGRESS.md) for the verified milestones and the remaining finish-line validation.
+
 Open `apps/android` in Android Studio and run the `app` configuration on an Android 7.0+ phone with USB debugging enabled. A backend-connected build pairs **Camera Mode** with the browser **Teacher Dashboard**, opens a landscape CameraX preview, and follows live race commands. Debug builds can submit a simulated crossing with a JPEG from the camera. The standalone debug build retains the local pairing and calibration simulation. See the [Android setup and phone testing instructions](apps/android/README.md).
 
 See the [frontend review](docs/frontend-design.md) and [screen comparisons](docs/ui-review/README.md).
