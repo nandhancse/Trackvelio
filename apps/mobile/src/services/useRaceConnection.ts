@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { cameraSocket } from './api'
+import type { EvidenceCounts } from './device'
 import { acknowledgments, type CameraSession, type Device, type Race, type RaceState } from './protocol'
 
 type Envelope = {
   type: string
   session_id: string
+  message_id?: string
   devices?: Device[]
   heartbeat_interval_ms?: number
   connection_timeout_ms?: number
@@ -13,10 +15,10 @@ type Envelope = {
 type Connection = { status: string; race: Race | null; online: boolean; revoked: boolean }
 const monotonic = (globalThis as unknown as { performance: { now(): number } }).performance
 
-export function useRaceConnection(camera: CameraSession, ready: boolean, pending: number) {
+export function useRaceConnection(camera: CameraSession, ready: boolean, evidence: EvidenceCounts) {
   const [link, setLink] = useState<Connection>({ status: 'Waiting for the camera', race: null, online: false, revoked: false })
-  const count = useRef(pending)
-  count.current = pending
+  const queue = useRef(evidence)
+  queue.current = evidence
 
   useEffect(() => {
     if (!ready) {
@@ -51,7 +53,7 @@ export function useRaceConnection(camera: CameraSession, ready: boolean, pending
         if (now - lastReceive > (authorized ? timeout : 9000)) {
           ws.close()
         } else if (authorized && now >= nextBeat) {
-          send({ type: 'heartbeat', queue: { pending: count.current, failed: 0 } })
+          send({ type: 'heartbeat', queue: queue.current })
           nextBeat = now + heartbeat
         }
       }, 500)
@@ -72,6 +74,9 @@ export function useRaceConnection(camera: CameraSession, ready: boolean, pending
             }
           }
           if (authorized && event.type === 'heartbeat') lastReceive = monotonic.now()
+          if (authorized && event.type === 'test.message' && typeof event.message_id === 'string') {
+            send({ type: 'test.acknowledged', reply_to: event.message_id })
+          }
           const state = event.state
           if (authorized && state && ['race.configured', 'race.updated'].includes(event.type) && state.server_time >= newestTime) {
             newestTime = state.server_time

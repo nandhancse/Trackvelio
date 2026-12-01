@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, ScrollView, StyleSheet, View } from 'react-native'
+import { AppState, Linking, ScrollView, StyleSheet, View } from 'react-native'
 import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFrameOutput,
   usePhotoOutput, type CameraRef } from 'react-native-vision-camera'
 import { createSynchronizable, scheduleOnRN } from 'react-native-worklets'
@@ -17,7 +17,7 @@ type Clock = { raceId: string; sampledAtMs: number; utcMs: number; roundTripMs: 
 type Inspection = { people: { possible_number?: string }[]; inference_ms: number; decode_ocr_ms: number }
 
 export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked: () => void }) {
-  const { hasPermission, requestPermission } = useCameraPermission()
+  const { hasPermission, canRequestPermission, requestPermission } = useCameraPermission()
   const cameraDevice = useCameraDevice('back')
   const cameraRef = useRef<CameraRef>(null)
   const [currentAppState, setAppState] = useState(AppState.currentState)
@@ -28,7 +28,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [offline, setOffline] = useState(false)
-  const [pending, setPending] = useState(0)
+  const [evidence, setEvidence] = useState({ pending: 0, failed: 0 })
   const [poseReady, setPoseReady] = useState(false)
   const [inspection, setInspection] = useState<Inspection>()
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 })
@@ -39,7 +39,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
   const clock = useRef<Clock | null>(null)
   const scope = scopeFor(camera)
   const active = currentAppState === 'active' && hasPermission
-  const link = useRaceConnection(camera, active && previewReady && !!sample && !offline && device.debug, pending)
+  const link = useRaceConnection(camera, active && previewReady && !!sample && !offline && device.debug, evidence)
   const monitoring = link.race?.status === 'running' && active && previewReady && !link.revoked
   const requestedRate = prefer60 && cameraDevice?.supportsFPS(60) ? 60 : 30
   const boundaryPoints = calibrating ? draft : boundary ? [boundary.start, boundary.end, boundary.approach] : []
@@ -81,8 +81,8 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
   }, [])
   useEffect(() => {
     device.setCameraWindow(true, monitoring)
-    return () => device.setCameraWindow(false, false)
   }, [monitoring])
+  useEffect(() => () => device.setCameraWindow(false, false), [])
   useEffect(() => { if (link.revoked) revoked() }, [link.revoked, revoked])
 
   useEffect(() => {
@@ -108,9 +108,9 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
     async function pump() {
       try {
         const progress = link.online && !offline ? await syncEvidence(camera, () => enabled) : false
-        const count = await device.evidenceCount(scope)
+        const counts = await device.evidenceCounts(scope)
         if (enabled) {
-          setPending(count)
+          setEvidence(counts)
           failures = 0
           timer = setTimeout(pump, progress ? 200 : 1500)
         }
@@ -169,10 +169,10 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
         chest_number: null, crossed_at: new Date(utcMs).toISOString(), clock_uncertainty_ms: null,
         photo_host_timestamp_s: photo.timestamp, photo_orientation: photo.orientation,
         clock_sample_rtt_ms: anchor.roundTripMs, clock_sample_age_ms: age, passage_id: id, source: 'SIMULATED',
-        crossing_kind: 'unclassified', checkpoint: 'finish', snapshot_expected: true, captured_offline: !link.online,
+        crossing_kind: 'unclassified', checkpoint: 'finish', snapshot_expected: true, captured_offline: offline || !link.online,
       }
       await device.enqueue(scope, race.id, id, JSON.stringify(payload), photo.filePath)
-      setPending(await device.evidenceCount(scope))
+      setEvidence(await device.evidenceCounts(scope))
       setMessage('Simulated observation and camera JPEG saved to the outbox.')
     } catch (failure) {
       setMessage(failure instanceof Error ? failure.message : 'Could not save the camera photo.')
@@ -198,7 +198,14 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
     <View style={live.left}>
       <Label>{camera.device.name}</Label>
       <Heading>{monitoring ? 'Monitoring race' : link.race?.status === 'configured' ? 'Preparing race' : 'Camera standby'}</Heading>
-      {!hasPermission && <Button title="Allow camera access" primary onPress={() => { void requestPermission() }} />}
+      {!hasPermission && <Button title={canRequestPermission ? 'Allow camera access' : 'Open camera permission settings'}
+        primary onPress={() => {
+          if (canRequestPermission) {
+            void requestPermission().catch(() => setMessage('Could not request camera access.'))
+          } else {
+            void Linking.openSettings().catch(() => setMessage('Open Android Settings and allow camera access for TrackVelio.'))
+          }
+        }} />}
       <View style={live.preview} onLayout={event => {
         const { width, height } = event.nativeEvent.layout
         setPreviewSize(previous => previous.width === width && previous.height === height ? previous : { width, height })
@@ -232,7 +239,14 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
       {previewReady && cameraDevice?.supportsFocusMetering && <Button title="Reset focus" onPress={() => {
         void cameraRef.current?.resetFocus().catch(() => setMessage('Could not reset focus.'))
       }} />}
-      <Copy>Automatic exposure · {pending} pending</Copy>
+      <Copy>Automatic exposure · {evidence.pending} pending</Copy>
+      {evidence.failed > 0 && <>
+        <Copy>{evidence.failed} uploads need attention. The photos remain on this phone.</Copy>
+        <Button title="Retry failed uploads" onPress={() => {
+          void device.retryFailedEvidence(scope).then(() => device.evidenceCounts(scope)).then(setEvidence,
+            () => setMessage('Could not retry the saved uploads.'))
+        }} />
+      </>}
       {device.debug && hasPermission && <Panel>
         <Label>Camera diagnostics</Label>
         <Copy>Requested {requestedRate} FPS · Selected {selectedRate ?? '—'} FPS</Copy>

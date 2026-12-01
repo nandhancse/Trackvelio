@@ -8,6 +8,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.WindowManager
 import com.facebook.react.ReactPackage
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -122,7 +123,19 @@ internal class DeviceModule(private val context: ReactApplicationContext) : Reac
         storage(promise) { outbox.mark(scope, id, stage) }
 
     @ReactMethod
-    fun evidenceCount(scope: String, promise: Promise) = storage(promise) { outbox.count(scope) }
+    fun evidenceCounts(scope: String, promise: Promise) = storage(promise) {
+        val counts = outbox.counts(scope)
+        Arguments.createMap().apply {
+            putInt("pending", counts.pending)
+            putInt("failed", counts.failed)
+        }
+    }
+
+    @ReactMethod
+    fun retryFailedEvidence(scope: String, promise: Promise) = storage(promise) {
+        outbox.retryFailed(scope)
+        null
+    }
 
     @ReactMethod
     fun checkPose(promise: Promise) {

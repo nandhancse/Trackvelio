@@ -31,7 +31,12 @@ android {
     }
 
     def weightsDir = providers.gradleProperty("trackvelio.modelDir").orNull
-    if (weightsDir != null) sourceSets.main.assets.srcDir(weightsDir)
+    if (weightsDir != null) {
+        if (!file("${weightsDir}/pose.tflite").isFile()) {
+            throw new GradleException("trackvelio.modelDir must contain pose.tflite. Run ml/prepare_movenet.py first.")
+        }
+        sourceSets.main.assets.srcDir(weightsDir)
+    }
 }
 
 dependencies {

@@ -10,6 +10,8 @@ import java.util.UUID
 
 internal class EvidenceStore(private val context: Context) :
     SQLiteOpenHelper(context, "trackvelio-outbox.db", null, 1) {
+    data class Counts(val pending: Int, val failed: Int)
+
     private val folder = File(context.filesDir, "outbox")
 
     override fun onCreate(db: SQLiteDatabase) = db.execSQL("""
@@ -82,7 +84,18 @@ internal class EvidenceStore(private val context: Context) :
         }
     }
 
-    fun count(scope: String): Int = readableDatabase.rawQuery(
-        "SELECT COUNT(*) FROM evidence WHERE scope = ?", arrayOf(scope),
-    ).use { rows -> rows.moveToFirst(); rows.getInt(0) }
+    fun counts(scope: String): Counts = readableDatabase.rawQuery(
+        "SELECT COUNT(*), COUNT(CASE WHEN stage = 'failed' THEN 1 END) FROM evidence WHERE scope = ?",
+        arrayOf(scope),
+    ).use { rows ->
+        rows.moveToFirst()
+        val failed = rows.getInt(1)
+        Counts(pending = rows.getInt(0) - failed, failed = failed)
+    }
+
+    fun retryFailed(scope: String) {
+        // Retrying the original event ID is safe even if only its photo was rejected.
+        writableDatabase.update("evidence", ContentValues().apply { put("stage", "event") },
+            "scope = ? AND stage = 'failed'", arrayOf(scope))
+    }
 }

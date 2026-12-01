@@ -2,8 +2,8 @@ import { ApiError, request } from './api'
 import { device, siteAddress } from './device'
 import type { CameraSession } from './protocol'
 
-export function scopeFor(camera: CameraSession): string {
-  return [siteAddress(device.apiUrl).origin, camera.active_session_id, camera.device.device_id].join('/')
+export function scopeFor(camera: CameraSession, origin = siteAddress(device.apiUrl).origin): string {
+  return [origin, camera.active_session_id, camera.device.device_id].join('/')
 }
 
 type Receipt = { id: string; race_id: string; camera_id: string; snapshot_available: boolean }
@@ -34,7 +34,10 @@ export async function syncEvidence(camera: CameraSession, stillConnected: () => 
   } catch (failure) {
     const permanent = failure instanceof ApiError && failure.status >= 400 && failure.status < 500 &&
       ![401, 408, 429].includes(failure.status)
-    if (permanent) await device.markEvidence(scope, row.id, 'failed')
+    if (permanent) {
+      await device.markEvidence(scope, row.id, 'failed')
+      return true
+    }
     throw failure
   }
 }

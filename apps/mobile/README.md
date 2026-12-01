@@ -37,11 +37,11 @@ From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the 
 
 ## Phone validation
 
-1. Pair from Camera Mode using the six digits, the phone's system camera to open the QR link, or the teacher's scanner on a secure origin. Add a second camera from the dashboard header.
+1. Pair from Camera Mode using the six digits, the phone's system camera to open the QR link, or a QR image selected in the teacher dashboard. Add a second camera from the dashboard header.
 2. Grant camera permission and verify the rear landscape preview, negotiated resolution, delivered FPS and focus. Confirm Home releases the rear camera. The VisionCamera Android path uses automatic exposure and metering. The Kotlin reference provides its own Camera2 exposure controls.
 3. Mark the torso-height boundary and approach direction. Check the markings again after moving the mount. The marks are stored for the current preview and used for visual review.
 4. If the model is available, use **Analyze a camera photo**. Compare pose counts and possible bib strings with the original image. Record inference and OCR latency in daylight and under occlusion.
-5. Start a race and queue a simulated diagnostic observation with a JPEG. Open the original in the teacher dashboard. Repeat offline and after restarting Android, then End and check pairing. Unclassified diagnostics are excluded from automatic scoring.
+5. Start a race and queue a simulated diagnostic observation with a JPEG. Open the original in the teacher dashboard. Wait for the camera's queue to return to zero before repeating offline and after restarting Android. Failed uploads retain their photos on the camera and can be retried from Camera Mode. End the race and check pairing. Unclassified diagnostics are excluded from automatic scoring.
 6. On each intended phone, test sustained 30 and 60 FPS where supported. Record delivered FPS, drops, memory from `adb shell dumpsys meminfo com.trackveliomobile`, battery and thermal changes. Use authorized race video and independently annotated crossings for accuracy tests.
 
 VisionCamera exposes a raw sensor timestamp for Android analysis frames. Still-photo diagnostics use a separate host-clock callback timestamp with a provisional server clock midpoint and unknown uncertainty. [VisionCamera Frame Output](https://visioncamera.margelo.com/docs/frame-output) · [LiteRT](https://developers.google.com/edge/litert/android) · [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)

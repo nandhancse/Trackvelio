@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, createCamera, refreshCamera } from './api'
 import { device, siteAddress } from './device'
 import type { CameraSession } from './protocol'
@@ -9,11 +9,14 @@ export function useCameraPairing() {
   const [working, setWorking] = useState(true)
   const [error, setError] = useState('')
   const [expired, setExpired] = useState(false)
+  const savedOrigin = useRef<string | undefined>(undefined)
 
   const save = useCallback(async (next: CameraSession, active: () => boolean = () => true) => {
     if (!active()) return
-    await device.saveCamera(JSON.stringify({ origin: siteAddress(device.apiUrl).origin, camera: next }))
+    const origin = siteAddress(device.apiUrl).origin
+    await device.saveCamera(JSON.stringify({ origin, camera: next }))
     if (active()) {
+      savedOrigin.current = origin
       setCamera(next)
       setExpired(next.status === 'expired')
       setError('')
@@ -32,11 +35,13 @@ export function useCameraPairing() {
           return
         }
         const previousGrant = JSON.parse(saved) as { origin: string; camera: CameraSession }
+        const previous = previousGrant.camera
+        savedOrigin.current = previousGrant.origin
         if (previousGrant.origin !== siteAddress(device.apiUrl).origin) {
           setExpired(true)
+          setCamera(previous)
           throw new Error('The saved camera belongs to another server address. Create a code for this server.')
         }
-        const previous = previousGrant.camera
         setCamera(previous)
         try { await save(await refreshCamera(previous), isCurrent) }
         catch (failure) {
@@ -81,8 +86,11 @@ export function useCameraPairing() {
     if (working) return
     setWorking(true)
     try {
-      if (camera && await device.evidenceCount(scopeFor(camera)) > 0) {
-        throw new Error('This camera has saved evidence. Synchronize it before changing the pairing.')
+      if (camera) {
+        const { pending, failed } = await device.evidenceCounts(scopeFor(camera, savedOrigin.current))
+        if (pending || failed) {
+          throw new Error('This camera has saved evidence. Use its original server and pairing to synchronize it first.')
+        }
       }
       await save(await createCamera())
     } catch (failure) {
