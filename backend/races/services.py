@@ -82,8 +82,8 @@ def issue_command(session_id, race_id, kind, online_ids, actor=None):
         if race.status != Race.Status.CONFIGURED:
             raise RaceConflict("Only a configured race can start.")
         online = set(Device.valid_credentials().filter(pk__in=online_ids()).values_list("pk", flat=True))
-        if not race.participants.filter(device_id__in=online).exists():
-            raise RaceConflict("Connect at least one participating camera before starting the race.")
+        if race.primary_camera_id not in online:
+            raise RaceConflict("Connect the primary timing camera before starting the race.")
         race.status = Race.Status.RUNNING
         time_field = "started_at"
     else:

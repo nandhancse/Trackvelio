@@ -92,6 +92,8 @@ export function LiveRace({ pairing, realtime, page, navigate, onExit, renderConf
   const online = realtime.status === 'online' ? realtime.devices.filter(device => device.role === 'CAMERA' &&
     device.connection_status === 'online' && (!current || current.participants.some(camera => camera.device_id === device.device_id))) : []
   const configured = Boolean(current)
+  const primaryReady = current ? online.some(device => device.device_id === current.primary_camera_id) : online.length > 0
+  const waitingForCamera = configured ? 'Waiting for the primary timing camera' : 'Waiting for a camera'
 
   useEffect(() => {
     let mounted = true
@@ -169,7 +171,7 @@ export function LiveRace({ pairing, realtime, page, navigate, onExit, renderConf
       <section className="race-scoreboard" aria-label="Race timing and controls">
         <div className="race-timing">
           <div className="timing-header"><span><Timer size={17} aria-hidden="true" /> Server elapsed time</span>
-            <span className="timing-status" role="status">{running ? 'Race in progress' : online.length ? 'Ready to start' : 'Waiting for a camera'}</span></div>
+            <span className="timing-status" role="status">{running ? 'Race in progress' : primaryReady ? 'Ready to start' : waitingForCamera}</span></div>
           <div className="race-clock numeric">{elapsedTime(current, now)}</div>
         </div>
         <div className="race-summary">
@@ -179,7 +181,7 @@ export function LiveRace({ pairing, realtime, page, navigate, onExit, renderConf
             <span>{current ? raceFormat(current) : config.format === 'laps' ? 'Lap race' : 'Single finish'}</span></p>
           <div className="race-actions">
             {running ? <button className="race-command" disabled={busy || !realtime.synchronized} onClick={() => void runCommand('end')}>End Race</button>
-              : <button className="race-command" disabled={busy || !realtime.synchronized || !state || !online.length || (!configured && !validConfig(config))}
+              : <button className="race-command" disabled={busy || !realtime.synchronized || !state || !primaryReady || (!configured && !validConfig(config))}
                 onClick={() => void runCommand('start')}>Start Race</button>}
           </div>
         </div>

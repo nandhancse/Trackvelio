@@ -27,10 +27,10 @@ def paired_session():
 
 class RaceApiTests(TestCase):
     def setUp(self):
-        self.session, camera_token, controller_token = paired_session()
+        self.session, camera_token, self.controller_token = paired_session()
         self.camera = self.session.issued_camera
         self.base = f"/api/races/sessions/{self.session.pk}/"
-        self.teacher = APIClient(HTTP_AUTHORIZATION=f"Bearer {controller_token}")
+        self.teacher = APIClient(HTTP_AUTHORIZATION=f"Bearer {self.controller_token}")
         self.camera_client = APIClient(HTTP_AUTHORIZATION=f"Bearer {camera_token}")
 
     def create(self, config=SINGLE):
@@ -104,6 +104,20 @@ class RaceApiTests(TestCase):
             acknowledge(self.camera, "end", race_id, race.end_command_id)
         ended = race_state(self.session.pk)["latest_ended_race"]
         self.assertEqual(ended["participants"][0]["end_status"], "timed_out")
+
+    def test_secondary_camera_cannot_start_without_the_primary(self):
+        source, _ = CameraSession.issue()
+        secondary, _ = Device.add_camera(self.session.pk, self.controller_token, source.connection_code)
+        race = self.create()
+        self.assertEqual(race["primary_camera_id"], str(self.camera.pk))
+        path = f"{self.base}{race['id']}/start/"
+        with patch("races.views.online_device_ids", return_value={secondary.pk}):
+            response = self.teacher.post(path)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("primary timing camera", response.json()["detail"])
+        self.assertEqual(Race.objects.get(pk=race["id"]).status, Race.Status.CONFIGURED)
+        with patch("races.views.online_device_ids", return_value={self.camera.pk}):
+            self.assertEqual(self.teacher.post(path).status_code, 200)
 
 
 class SQLiteRaceConcurrencyTests(TransactionTestCase):

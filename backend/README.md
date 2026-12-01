@@ -142,7 +142,7 @@ Use the active session UUID in `/api/races/sessions/{session_id}/` and send the 
 
 A single-finish race uses `{"race_type":"single","distance_m":100}`. A 1500 m race on a 400 m track can use `{"race_type":"laps","distance_m":1500,"track_length_m":400,"crossings_required":4,"first_crossing_m":300}`. The first counted crossing is 300 m from the start, followed by three full laps. For a shared start and finish, enter one full track length as the first counted distance and exclude departure. For staggered courses without a shared first crossing distance, omit `first_crossing_m` and enter the required count based on the course.
 
-Start and End take an empty body and return the race record plus a current-state snapshot. Retrying either action for the same race preserves the original command ID and timestamp. A different setup while a race is configured or running, End before Start, or Start without a connected participating camera returns `409`. The participant list is fixed when a race is configured. Ending a race keeps the pairing active for the next one.
+Start and End take an empty body and return the race record plus a current-state snapshot. Retrying either action for the same race preserves the original command ID and timestamp. A different setup while a race is configured or running, End before Start, or Start while the primary timing camera is offline returns `409`. The participant list is fixed when a race is configured. Ending a race keeps the pairing active for the next one.
 
 | WebSocket event | Direction and purpose |
 | --- | --- |

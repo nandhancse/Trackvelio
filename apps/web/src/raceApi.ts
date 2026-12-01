@@ -26,6 +26,7 @@ export type LiveRaceRecord = {
   end_command_id?: string | null
   start_deadline_at: string | null
   end_deadline_at: string | null
+  primary_camera_id: string | null
   participants: RaceCamera[]
 }
 export type RaceState = {

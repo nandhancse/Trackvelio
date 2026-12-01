@@ -13,6 +13,17 @@ const raceCacheKey = 'trackvelio.camera.race'
 const DetectionSimulation = import.meta.env.DEV ? lazy(() => import('./DetectionSimulation')) : null
 
 export function CameraMode() {
+  if (import.meta.env.DEV) return <BrowserCameraMode />
+  return <main className="camera-workspace shell">
+    <div className="camera-intro">
+      <h1 className="section-title">Camera Mode</h1>
+      <p>Open TrackVelio on an Android phone to connect a camera.</p>
+      <a className="button secondary" href={location.pathname}><ArrowLeft size={17} aria-hidden="true" /> Back to TrackVelio</a>
+    </div>
+  </main>
+}
+
+function BrowserCameraMode() {
   const [remembered] = useState(() => readTabGrant<CameraSession>(cameraStorageKey))
   const [session, setSession] = useState<CameraSession | null>(() => remembered?.status === 'paired' ? remembered : null)
   const [error, setError] = useState('')
@@ -109,7 +120,7 @@ export function CameraMode() {
   }, [link])
 
   async function newCode() {
-    if (grant && (!outbox.loaded || outbox.pending)) return
+    if (grant && (!outbox.loaded || outbox.pending || outbox.failed)) return
     saveTabGrant(cameraStorageKey, null)
     saveTabGrant(raceCacheKey, null)
     setCached(null)
@@ -175,7 +186,7 @@ export function CameraMode() {
           </Suspense>}
         </div>}
         {(error || session?.status === 'paired' || session?.status === 'expired') &&
-          <button className="button primary" disabled={Boolean(grant && (!outbox.loaded || outbox.pending))}
+          <button className="button primary" disabled={Boolean(grant && (!outbox.loaded || outbox.pending || outbox.failed))}
             onClick={newCode}>{error ? 'Try again' : 'Create new code'}</button>}
       </section>
     </main>

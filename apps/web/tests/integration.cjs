@@ -134,6 +134,16 @@ async function scenario(base, restartBackend, expireCamera, browsers) {
   await button(dialog, 'Add Camera').click()
   await settings.getByLabel('Close device settings').click()
   await teacherButton('2 cameras online').waitFor()
+
+  primaryLink.offline()
+  await teacherButton('1 camera online').waitFor()
+  const blockedStart = teacher.waitForResponse(isPost('/start/'))
+  await teacherButton('Start Race').click()
+  assert.equal((await blockedStart).status(), 409)
+  await teacher.getByText('Waiting for the primary timing camera', { exact: true }).waitFor()
+  assert.equal(await teacherButton('Start Race').isDisabled(), true)
+  primaryLink.online()
+  await teacherButton('2 cameras online').waitFor()
   await button(secondary, 'Disconnect camera').click()
   await teacherButton('1 camera online').waitFor()
 
