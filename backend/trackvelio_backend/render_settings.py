@@ -1,0 +1,9 @@
+import os
+
+from .settings import *  # noqa: F403
+
+SECRET_KEY = os.environ["TRACKVELIO_SECRET_KEY"]
+RENDER_HOSTNAME = os.environ["RENDER_EXTERNAL_HOSTNAME"]
+ALLOWED_HOSTS = [RENDER_HOSTNAME, *ALLOWED_HOSTS]  # noqa: F405
+WS_ORIGINS = [f"https://{RENDER_HOSTNAME}", *os.environ.get("TRACKVELIO_WS_ORIGINS", "").split()]
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

@@ -17,6 +17,14 @@ py -3.12 -m venv .venv
 
 Daphne provides `runserver` and loads the Channels ASGI application. SQLite stores local sessions and devices in the ignored `backend/db.sqlite3` file. The in-memory channel layer shares events within one Daphne process. [Channels setup](https://channels.readthedocs.io/en/stable/installation.html) · [In-memory channel layer](https://channels.readthedocs.io/en/stable/topics/channel_layers.html#in-memory-channel-layer).
 
+## Render backend preview
+
+Create a Blueprint in Render from the GitHub branch containing the root `render.yaml`. Give Render's GitHub integration access to the TrackVelio repository. The Blueprint selects a single free web service in Singapore, installs the pinned packages, generates a Django secret, applies migrations at startup, and starts Daphne. Automatic redeployment on code pushes is off. After the first deployment, check `https://<service-host>/api/health/` for `{"status":"ok"}`.
+
+The service supports HTTPS and WebSockets. It accepts its own HTTPS WebSocket origin by default. To connect a teacher dashboard hosted at a different origin, configure that origin in `TRACKVELIO_WS_ORIGINS` and give its web host a proxy for `/api` and `/ws`. The Blueprint serves the backend only. Existing local Android builds still use the laptop endpoints.
+
+Use this preview with test data. Render Free discards the SQLite database and uploaded photos when the service sleeps, restarts, or redeploys. Pairing, race history, and evidence can all be lost. Clients behind the same Render proxy can also share a pairing rate limit. [Render Free instance limits](https://render.com/docs/free#free-web-services) · [Render Blueprints](https://render.com/docs/blueprints).
+
 ## Call the API
 
 Run these requests from a second PowerShell window while the server is running.
