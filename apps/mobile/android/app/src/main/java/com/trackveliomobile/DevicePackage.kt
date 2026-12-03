@@ -147,16 +147,7 @@ internal class DeviceModule(private val context: ReactApplicationContext) : Reac
     }
 
     @ReactMethod
-    fun checkPose(promise: Promise) {
-        inference.execute {
-            try {
-                if (pose == null) pose = PoseEngine(context)
-                promise.resolve(true)
-            } catch (_: Exception) {
-                promise.resolve(false)
-            }
-        }
-    }
+    fun checkPose(promise: Promise) = promise.resolve(context.assets.list("")?.contains("pose.tflite") == true)
 
     @ReactMethod
     fun inspectCapture(imagePath: String, promise: Promise) {

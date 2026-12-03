@@ -4,7 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import { Button, Copy, Heading, Label, Panel, styles } from './src/components/ui'
 import { CameraMode } from './src/screens/CameraMode'
-import { checkDashboard, ServerSettings } from './src/screens/ServerSettings'
+import { ServerSettings } from './src/screens/ServerSettings'
 import { configuredServer, dashboardLink, device, siteAddress, type Server } from './src/services/device'
 
 type Role = 'entrance' | 'camera' | 'teacher'
@@ -54,26 +54,24 @@ export default function App() {
 
 function TeacherDashboard({ server, editServer }: { server: Server; editServer: () => void }) {
   const [attempt, retry] = useState(0)
-  const [status, setStatus] = useState<'checking' | 'ready' | 'failed'>('checking')
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   useEffect(() => {
-    const control = new AbortController()
-    let mounted = true
-    void checkDashboard(server, control).then(ok => {
-      if (mounted) setStatus(ok ? 'ready' : 'failed')
-    }, () => { if (mounted) setStatus('failed') })
-    return () => { mounted = false; control.abort() }
-  }, [attempt, server])
-  if (status === 'checking') return <View style={styles.content}><Copy>Connecting to Teacher Dashboard…</Copy></View>
+    if (status !== 'loading') return
+    const timer = setTimeout(() => setStatus('failed'), 12000)
+    return () => clearTimeout(timer)
+  }, [attempt, status])
   if (status === 'failed') return <ScrollView contentContainerStyle={styles.content}>
     <Heading>Teacher Dashboard</Heading>
-    <Copy>Could not reach the dashboard. Enter the laptop’s Wi-Fi address or the hosted dashboard URL.</Copy>
+    <Copy>Could not reach the dashboard. Check your internet connection or the address in Server Settings.</Copy>
     <Button primary title="Server Settings" onPress={editServer} />
-    <Button title="Try again" onPress={() => { setStatus('checking'); retry(value => value + 1) }} />
+    <Button title="Try again" onPress={() => { setStatus('loading'); retry(value => value + 1) }} />
   </ScrollView>
 
   const link = dashboardLink(server)
   const origin = siteAddress(link).origin
-  return <WebView source={{ uri: link }} originWhitelist={[origin]} javaScriptEnabled
+  return <WebView key={attempt} source={{ uri: link }} originWhitelist={[origin]} javaScriptEnabled
+    startInLoadingState renderLoading={() => <View style={styles.content}><Copy>Connecting to Teacher Dashboard…</Copy></View>}
+    onLoad={() => setStatus(previous => previous === 'failed' ? previous : 'ready')}
     mixedContentMode="never" setSupportMultipleWindows={false} allowFileAccess={false}
     onError={() => setStatus('failed')} onHttpError={event => { if (event.nativeEvent.url === link) setStatus('failed') }}
     renderError={() => <View />}

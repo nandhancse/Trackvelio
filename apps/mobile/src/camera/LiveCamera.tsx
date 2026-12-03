@@ -39,7 +39,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
   const clock = useRef<Clock | null>(null)
   const scope = scopeFor(camera, siteAddress(server.apiUrl).origin)
   const active = currentAppState === 'active' && hasPermission
-  const link = useRaceConnection(server, camera, active && previewReady && !!sample && !offline && device.debug, evidence)
+  const link = useRaceConnection(server, camera, active && previewReady && !!sample && !offline, evidence)
   const monitoring = link.race?.status === 'running' && active && previewReady && !link.revoked
   const requestedRate = prefer60 && cameraDevice?.supportsFPS(60) ? 60 : 30
   const boundaryPoints = calibrating ? draft : boundary ? [boundary.start, boundary.end, boundary.approach] : []
@@ -110,9 +110,9 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
         const progress = link.online && !offline ? await syncEvidence(server, camera, () => enabled) : false
         const counts = await device.evidenceCounts(scope)
         if (enabled) {
-          setEvidence(counts)
+          setEvidence(previous => previous.pending === counts.pending && previous.failed === counts.failed ? previous : counts)
           failures = 0
-          timer = setTimeout(pump, progress ? 200 : 1500)
+          timer = setTimeout(pump, progress ? 100 : 1500)
         }
       } catch {
         if (enabled) {
@@ -127,7 +127,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
 
   useEffect(() => {
     const raceId = link.race?.id
-    if (!link.online || !raceId) return
+    if (!device.debug || !link.online || !raceId) return
     let valid = true
     let timer: ReturnType<typeof setTimeout>
     async function calibrateClock() {
@@ -224,7 +224,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
             previous.length < 3 ? [...previous, point] : [point])} />}
       </View>
       {hasPermission && !cameraDevice && <Copy>The rear camera is unavailable.</Copy>}
-      <Copy>Paired · {offline ? 'Offline test' : device.debug ? link.status : 'Camera setup'}</Copy>
+      <Copy>Paired · {offline ? 'Offline test' : link.status}</Copy>
       {!!link.race && <Copy>{link.race.distance_m} m · {link.race.race_type === 'laps' ? 'Lap race' : 'Single finish'}</Copy>}
     </View>
     <View style={live.right}>
@@ -247,12 +247,12 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
             () => setMessage('Could not retry the saved uploads.'))
         }} />
       </>}
-      {device.debug && hasPermission && <Panel>
-        <Label>Camera diagnostics</Label>
+      {hasPermission && <Panel>
+        <Label>Camera tools</Label>
         <Copy>Requested {requestedRate} FPS · Selected {selectedRate ?? '—'} FPS</Copy>
         <Copy>{sample ? 'Delivered ' + sample.fps.toFixed(1) + ' FPS · ' + sample.width + '×' + sample.height +
           ' · Estimated frame gaps ' + sample.estimatedGaps : 'Waiting for frame measurements'}</Copy>
-        <Copy>{poseReady ? 'Local pose model loaded' : 'Local pose model unavailable'}</Copy>
+        <Copy>{poseReady ? 'Local pose model available' : 'Local pose model unavailable'}</Copy>
         <Button disabled={busy || !poseReady || !previewReady || monitoring} title="Analyze a camera photo"
           onPress={() => { void inspectPhoto() }} />
         {inspection && <Copy>{inspection.people.length} detected · Pose {inspection.inference_ms.toFixed(0)} ms ·
@@ -261,9 +261,12 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
         <Button disabled={monitoring} title={prefer60 ? 'Prefer 30 FPS' : 'Prefer 60 FPS'} onPress={() => {
           setPreviewReady(false); setSample(undefined); setPrefer60(value => !value); restart(value => value + 1)
         }} />
-        <Button disabled={!monitoring || busy} title="Queue simulated crossing with camera photo"
-          onPress={() => { void saveTestPhoto() }} />
-        <Button title={offline ? 'Resume connection' : 'Pause connection for test'} onPress={() => setOffline(value => !value)} />
+        {device.debug && <>
+          <Label>Development simulation</Label>
+          <Button disabled={!monitoring || busy} title="Queue simulated crossing with camera photo"
+            onPress={() => { void saveTestPhoto() }} />
+          <Button title={offline ? 'Resume connection' : 'Pause connection for test'} onPress={() => setOffline(value => !value)} />
+        </>}
       </Panel>}
       {!!message && <Copy>{message}</Copy>}
       {hasPermission && !previewReady && <Button title="Retry camera" onPress={() => {

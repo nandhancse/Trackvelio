@@ -18,8 +18,8 @@ android {
         applicationId "com.trackveliomobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "1.0.1"
+        versionCode 4
+        versionName "1.0.2"
         buildConfigField "String", "API_URL", groovy.json.JsonOutput.toJson(
             providers.gradleProperty("trackvelio.apiUrl").getOrElse("http://127.0.0.1:8000"))
         buildConfigField "String", "CONTROLLER_URL", groovy.json.JsonOutput.toJson(
@@ -28,6 +28,23 @@ android {
 
     buildFeatures {
         buildConfig true
+    }
+
+    buildTypes {
+        release {
+            def hostedUrl = "https://trackvelio-production.up.railway.app"
+            buildConfigField "String", "API_URL", groovy.json.JsonOutput.toJson(
+                providers.gradleProperty("trackvelio.apiUrl").getOrElse(hostedUrl))
+            buildConfigField "String", "CONTROLLER_URL", groovy.json.JsonOutput.toJson(
+                providers.gradleProperty("trackvelio.controllerUrl").getOrElse(hostedUrl))
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+        }
+    }
+
+    androidResources {
+        noCompress += "tflite"
     }
 
     def weightsDir = providers.gradleProperty("trackvelio.modelDir").orNull

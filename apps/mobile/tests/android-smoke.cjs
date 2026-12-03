@@ -1,4 +1,4 @@
-// Run against a disposable emulator and its already configured localhost test services.
+// Run against a disposable emulator and local test services or the hosted release.
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
 const { resolve } = require('node:path')
@@ -8,7 +8,8 @@ const { chromium } = require('../../web/node_modules/playwright-core')
 const serial = process.env.TRACKVELIO_ANDROID_TEST_SERIAL
 const base = process.env.TRACKVELIO_ANDROID_TEST_WEB
 const configuredAddress = process.env.TRACKVELIO_ANDROID_TEST_SERVER
-if (!/^emulator-[0-9]+$/.test(serial || '') || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '')) {
+const hostedRelease = base === 'https://trackvelio-production.up.railway.app'
+if (!/^emulator-[0-9]+$/.test(serial || '') || (!hostedRelease && !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || ''))) {
   throw Error('Set TRACKVELIO_ANDROID_TEST_SERIAL and TRACKVELIO_ANDROID_TEST_WEB for a disposable emulator.')
 }
 if (configuredAddress && !/^http:\/\/10\.0\.2\.2:\d+$/.test(configuredAddress)) {
@@ -107,6 +108,7 @@ async function main() {
     assert.ok(qr && new URL(qr).searchParams.get('connect') === '1' && new URL(qr).hash === '#pair=' + code,
       'The displayed Android QR did not decode to the same pairing code')
     if (configuredAddress) assert.equal(new URL(qr).origin, configuredAddress)
+    if (hostedRelease) assert.equal(new URL(qr).origin, base)
     console.log('Android pairing QR decoded to the same code as the Camera Mode screen.')
     const button = name => teacher.getByRole('button', { name, exact: true })
     await teacher.goto(base + '/?connect=1')
@@ -132,6 +134,18 @@ async function main() {
       const inspection = await findControl(item => /^\d+ detected · Pose/.test(item.text), 'analyzed photograph', 'down')
       console.log(inspection.text)
     }
+    if (hostedRelease) {
+      assert.ok(nodes().every(item => !/Development simulation|Queue simulated crossing/.test(item.text)))
+      await button('Start Race').click()
+      await checkAcknowledgments(teacher, grant, 'current_race', 'start_status', 1)
+      await button('End Race').click()
+      await teacher.getByRole('heading', { name: 'Race results', exact: true }).waitFor()
+      await checkAcknowledgments(teacher, grant, 'latest_ended_race', 'end_status', 1)
+      await button('1 camera online').waitFor()
+      console.log('Release camera acknowledged Start and End on Railway and stayed paired.')
+      return
+    }
+
     const second = await browser.newPage()
     const deviceResponse = second.waitForResponse(response => response.request().method() === 'POST' &&
       response.url().endsWith('/api/devices/sessions/'))
@@ -196,6 +210,15 @@ async function main() {
     await button('2 cameras online').waitFor()
     console.log('End was acknowledged and pairing stayed active.')
   } finally { await browser.close() }
+}
+
+async function checkAcknowledgments(teacher, grant, field, status, expected) {
+  await until(async () => {
+    const response = await teacher.request.get(base + '/api/races/sessions/' + grant.session_id + '/current/',
+      { headers: { Authorization: 'Bearer ' + grant.controller_token } })
+    const race = (await response.json())[field]
+    return race?.participants.length === expected && race.participants.every(item => item[status] === 'acknowledged')
+  }, 'Android did not acknowledge ' + status, 30000)
 }
 
 main().catch(error => { console.error(error.message); process.exitCode = 1 })

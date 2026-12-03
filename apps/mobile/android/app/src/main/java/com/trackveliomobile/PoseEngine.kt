@@ -18,17 +18,20 @@ import org.json.JSONObject
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import java.io.File
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 internal class PoseEngine(context: Context) : AutoCloseable {
     private val size = 256
     private val input = ByteBuffer.allocateDirect(size * size * 3).order(ByteOrder.nativeOrder())
-    private val model = context.assets.open("pose.tflite").use { stream ->
-        val bytes = stream.readBytes()
-        ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).apply { rewind() }
+    private val model = context.assets.openFd("pose.tflite").use { asset ->
+        FileInputStream(asset.fileDescriptor).use { file ->
+            file.channel.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.declaredLength)
+        }
     }
     private val interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2))
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }

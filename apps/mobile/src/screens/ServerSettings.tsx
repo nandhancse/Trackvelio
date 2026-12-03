@@ -65,12 +65,14 @@ export function ServerSettings({ server, onSave }: { server: Server; onSave: (ne
 
   return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <Heading>Server Settings</Heading>
-    <Copy>Use the laptop’s Wi-Fi address with port 5173, or the HTTPS address of a hosted TrackVelio dashboard.</Copy>
+    <Copy>{device.debug ? 'Use a local test address or a hosted HTTPS dashboard.' : 'Use the TrackVelio cloud address or another hosted TrackVelio dashboard.'}</Copy>
     <Panel>
       <Label>Dashboard address</Label>
       <TextInput accessibilityLabel="Dashboard address" value={address} onChangeText={setAddress}
         editable={!busy} autoCapitalize="none" autoCorrect={false} keyboardType="url"
-        placeholder="http://192.168.1.23:5173" placeholderTextColor={grey} style={inputStyles.address} />
+        placeholder={device.controllerUrl} placeholderTextColor={grey} style={inputStyles.address} />
+      {!device.debug && address.trim() !== device.controllerUrl &&
+        <Button title="Use TrackVelio cloud address" disabled={busy} onPress={() => setAddress(device.controllerUrl)} />}
       <Button primary title={busy ? 'Checking server…' : 'Save and connect'} disabled={busy || !address.trim()}
         onPress={() => { void save() }} />
       {message ? <Copy>{message}</Copy> : null}

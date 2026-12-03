@@ -17,6 +17,8 @@ Start the Django API on port 8000 and Vite on port 5173. The default Android deb
 
 Starting with v1.0.1, open **Server Settings** on the app’s home screen or from an unavailable Teacher Dashboard. Enter the laptop’s Wi-Fi link, such as `http://192.168.1.23:5173`, or the HTTPS URL of a hosted dashboard that serves `/api` and `/ws` on the same origin. The app checks both the dashboard and API before saving the address. The saved address is used by both roles. For Wi-Fi testing, bind Vite to the laptop’s Wi-Fi address and include that exact origin in `TRACKVELIO_WS_ORIGINS`.
 
+The GitHub release APK from v1.0.2 opens the Railway deployment by default. It uses HTTPS, keeps existing compatible server settings, and supports an in-place upgrade from the previous GitHub APK when signed with the same key. Use **Server Settings** to switch back to the TrackVelio cloud address. Development simulation controls are available in debug builds.
+
 The GitHub v1.0.0 APK uses these localhost addresses too. If Teacher Dashboard shows “Webpage not available,” connect the phone by USB, allow USB debugging, and run both `adb reverse` commands below. To open the dashboard in the phone’s browser over Wi-Fi, use the laptop’s Wi-Fi address with `:5173/?connect=1` and start Vite on that address. The browser can use the Wi-Fi link while the installed APK uses USB forwarding.
 
 ```powershell
@@ -34,6 +36,8 @@ For Wi-Fi, use `manage.py runserver 0.0.0.0:8000` from `backend` and `npm.cmd ru
 ```
 
 Gradle can target ARM64 and x86-64. Use `-PreactNativeArchitectures=arm64-v8a` for an ARM64 phone build or `-PreactNativeArchitectures=x86_64` for an x86-64 emulator. The debug APK bundles JavaScript and runs without Metro. Filter Android Studio Logcat on `com.trackveliomobile`. Release networking requires HTTPS.
+
+Run `:app:assembleRelease` with the same model directory for a reduced-size release APK. The Android build shrinks code and resources. Sign the resulting APK with the existing distribution key when publishing an update.
 
 ### Local pose model
 
@@ -64,6 +68,8 @@ $env:TRACKVELIO_ANDROID_TEST_WEB = 'http://127.0.0.1:5173'
 $env:TRACKVELIO_ANDROID_TEST_MODEL = '1'
 node apps/mobile/tests/android-smoke.cjs
 ```
+
+For the signed release smoke test on a disposable emulator, use `https://trackvelio-production.up.railway.app` as `TRACKVELIO_ANDROID_TEST_WEB`. This exercises live pairing, the preview, manual photo analysis when enabled, and the Start and End acknowledgments using a fresh test session.
 
 ### Evidence retention
 
