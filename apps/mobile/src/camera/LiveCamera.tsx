@@ -7,7 +7,7 @@ import type { Calibration, Point } from '../analysis/geometry'
 import { CalibrationControls, CalibrationOverlay } from '../calibration/FinishBoundary'
 import { Button, Copy, Heading, Label, Panel, ink, styles } from '../components/ui'
 import { activeRace } from '../services/api'
-import { device } from '../services/device'
+import { device, siteAddress, type Server } from '../services/device'
 import { scopeFor, syncEvidence } from '../services/outbox'
 import type { CameraSession } from '../services/protocol'
 import { useRaceConnection } from '../services/useRaceConnection'
@@ -16,7 +16,7 @@ type Sample = { fps: number; width: number; height: number; estimatedGaps: numbe
 type Clock = { raceId: string; sampledAtMs: number; utcMs: number; roundTripMs: number }
 type Inspection = { people: { possible_number?: string }[]; inference_ms: number; decode_ocr_ms: number }
 
-export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked: () => void }) {
+export function LiveCamera({ server, camera, revoked }: { server: Server; camera: CameraSession; revoked: () => void }) {
   const { hasPermission, canRequestPermission, requestPermission } = useCameraPermission()
   const cameraDevice = useCameraDevice('back')
   const cameraRef = useRef<CameraRef>(null)
@@ -37,9 +37,9 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
   const [boundary, setBoundary] = useState<Calibration | null>(null)
   const [generation, restart] = useState(0)
   const clock = useRef<Clock | null>(null)
-  const scope = scopeFor(camera)
+  const scope = scopeFor(camera, siteAddress(server.apiUrl).origin)
   const active = currentAppState === 'active' && hasPermission
-  const link = useRaceConnection(camera, active && previewReady && !!sample && !offline && device.debug, evidence)
+  const link = useRaceConnection(server, camera, active && previewReady && !!sample && !offline && device.debug, evidence)
   const monitoring = link.race?.status === 'running' && active && previewReady && !link.revoked
   const requestedRate = prefer60 && cameraDevice?.supportsFPS(60) ? 60 : 30
   const boundaryPoints = calibrating ? draft : boundary ? [boundary.start, boundary.end, boundary.approach] : []
@@ -107,7 +107,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
     let failures = 0
     async function pump() {
       try {
-        const progress = link.online && !offline ? await syncEvidence(camera, () => enabled) : false
+        const progress = link.online && !offline ? await syncEvidence(server, camera, () => enabled) : false
         const counts = await device.evidenceCounts(scope)
         if (enabled) {
           setEvidence(counts)
@@ -123,7 +123,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
     }
     void pump()
     return () => { enabled = false; clearTimeout(timer) }
-  }, [camera, scope, link.online, offline])
+  }, [server, camera, scope, link.online, offline])
 
   useEffect(() => {
     const raceId = link.race?.id
@@ -133,7 +133,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
     async function calibrateClock() {
       try {
         const began = await device.sampleClock()
-        const state = await activeRace(camera)
+        const state = await activeRace(server, camera)
         const finished = await device.sampleClock()
         const utcMs = Date.parse(state.server_time)
         if (valid && raceId && state.current_race?.id === raceId && Number.isFinite(utcMs)) {
@@ -148,7 +148,7 @@ export function LiveCamera({ camera, revoked }: { camera: CameraSession; revoked
     }
     void calibrateClock().catch(() => {})
     return () => { valid = false; clearTimeout(timer) }
-  }, [camera, link.online, link.race?.id])
+  }, [server, camera, link.online, link.race?.id])
 
   async function saveTestPhoto() {
     const race = link.race

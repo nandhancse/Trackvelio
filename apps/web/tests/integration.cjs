@@ -103,8 +103,11 @@ async function scenario(base, restartBackend, expireCamera, browsers) {
   for (let index = 0; index < 3; index++) browsers.push(await chromium.launch({
     channel: channel === 'chromium' ? undefined : channel, headless: true, args: ['--disable-gpu'],
   }))
+  const mobileTeacher = process.env.TRACKVELIO_TEST_TEACHER_MOBILE === '1'
   const [teacher, primary, secondary] = await Promise.all(browsers.map((browser, index) =>
-    browser.newPage({ viewport: index ? { width: 390, height: 844 } : { width: 1080, height: 870 } })))
+    browser.newPage(index || mobileTeacher
+      ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+      : { viewport: { width: 1080, height: 870 } })))
   const errors = []
   for (const page of [teacher, primary, secondary]) page.on('pageerror', error => errors.push(error.message))
   const [teacherLink, primaryLink] = await Promise.all([network(teacher), network(primary)])

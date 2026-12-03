@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { cameraSocket } from './api'
-import type { EvidenceCounts } from './device'
+import type { EvidenceCounts, Server } from './device'
 import { acknowledgments, type CameraSession, type Device, type Race, type RaceState } from './protocol'
 
 type Envelope = {
@@ -15,7 +15,7 @@ type Envelope = {
 type Connection = { status: string; race: Race | null; online: boolean; revoked: boolean }
 const monotonic = (globalThis as unknown as { performance: { now(): number } }).performance
 
-export function useRaceConnection(camera: CameraSession, ready: boolean, evidence: EvidenceCounts) {
+export function useRaceConnection(server: Server, camera: CameraSession, ready: boolean, evidence: EvidenceCounts) {
   const [link, setLink] = useState<Connection>({ status: 'Waiting for the camera', race: null, online: false, revoked: false })
   const queue = useRef(evidence)
   queue.current = evidence
@@ -34,7 +34,7 @@ export function useRaceConnection(camera: CameraSession, ready: boolean, evidenc
     function open() {
       if (disposed) return
       let ws: WebSocket
-      try { ws = cameraSocket(camera) }
+      try { ws = cameraSocket(server, camera) }
       catch {
         setLink(previous => ({ ...previous, status: 'Check the server addresses', online: false }))
         return
@@ -109,6 +109,6 @@ export function useRaceConnection(camera: CameraSession, ready: boolean, evidenc
       clearInterval(watch)
       socket?.close()
     }
-  }, [camera, ready])
+  }, [server, camera, ready])
   return link
 }

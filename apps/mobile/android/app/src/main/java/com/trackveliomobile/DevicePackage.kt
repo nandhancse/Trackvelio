@@ -42,6 +42,15 @@ internal class DeviceModule(private val context: ReactApplicationContext) : Reac
         "apiUrl" to BuildConfig.API_URL, "controllerUrl" to BuildConfig.CONTROLLER_URL, "debug" to BuildConfig.DEBUG,
     )
 
+    @ReactMethod
+    fun loadServer(promise: Promise) = promise.resolve(settings.getString("serverAddress", null))
+
+    @ReactMethod
+    fun saveServer(value: String, promise: Promise) {
+        if (settings.edit().putString("serverAddress", value).commit()) promise.resolve(null)
+        else promise.reject("storage", "Could not save the server address.")
+    }
+
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return (store.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(

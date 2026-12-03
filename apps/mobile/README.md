@@ -15,6 +15,10 @@ npm.cmd test
 
 Start the Django API on port 8000 and Vite on port 5173. The default Android debug configuration uses the forwarded localhost ports. [Backend setup](../../backend/README.md) · [Web setup](../../README.md#website-preview)
 
+Starting with v1.0.1, open **Server Settings** on the app’s home screen or from an unavailable Teacher Dashboard. Enter the laptop’s Wi-Fi link, such as `http://192.168.1.23:5173`, or the HTTPS URL of a hosted dashboard that serves `/api` and `/ws` on the same origin. The app checks both the dashboard and API before saving the address. The saved address is used by both roles. For Wi-Fi testing, bind Vite to the laptop’s Wi-Fi address and include that exact origin in `TRACKVELIO_WS_ORIGINS`.
+
+The GitHub v1.0.0 APK uses these localhost addresses too. If Teacher Dashboard shows “Webpage not available,” connect the phone by USB, allow USB debugging, and run both `adb reverse` commands below. To open the dashboard in the phone’s browser over Wi-Fi, use the laptop’s Wi-Fi address with `:5173/?connect=1` and start Vite on that address. The browser can use the Wi-Fi link while the installed APK uses USB forwarding.
+
 ```powershell
 adb reverse tcp:8000 tcp:8000
 adb reverse tcp:5173 tcp:5173

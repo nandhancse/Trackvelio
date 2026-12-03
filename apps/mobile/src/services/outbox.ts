@@ -1,16 +1,16 @@
 import { ApiError, request } from './api'
-import { device, siteAddress } from './device'
+import { device, siteAddress, type Server } from './device'
 import type { CameraSession } from './protocol'
 
-export function scopeFor(camera: CameraSession, origin = siteAddress(device.apiUrl).origin): string {
+export function scopeFor(camera: CameraSession, origin: string): string {
   return [origin, camera.active_session_id, camera.device.device_id].join('/')
 }
 
 type Receipt = { id: string; race_id: string; camera_id: string; snapshot_available: boolean }
 type PendingEvidence = { id: string; race: string; payload: object; stage: 'event' | 'photo'; photo: string }
 
-export async function syncEvidence(camera: CameraSession, stillConnected: () => boolean): Promise<boolean> {
-  const scope = scopeFor(camera)
+export async function syncEvidence(server: Server, camera: CameraSession, stillConnected: () => boolean): Promise<boolean> {
+  const scope = scopeFor(camera, siteAddress(server.apiUrl).origin)
   const pending = await device.nextEvidence(scope)
   if (!pending || !stillConnected()) return false
   const row = JSON.parse(pending) as PendingEvidence
@@ -18,12 +18,12 @@ export async function syncEvidence(camera: CameraSession, stillConnected: () => 
   try {
     let receipt: Receipt
     if (row.stage === 'event') {
-      receipt = await request(base, camera.token, row.payload)
+      receipt = await request(server, base, camera.token, row.payload)
     } else {
       const multipart = new FormData()
       const photo = { uri: 'file://' + row.photo, name: 'capture.jpg', type: 'image/jpeg' }
       multipart.append('snapshot', photo as unknown as Blob)
-      receipt = await request(base + row.id + '/snapshot/', camera.token, multipart)
+      receipt = await request(server, base + row.id + '/snapshot/', camera.token, multipart)
     }
     if (receipt.id !== row.id || receipt.race_id !== row.race || receipt.camera_id !== camera.device.device_id ||
         (row.stage === 'photo' && !receipt.snapshot_available)) {

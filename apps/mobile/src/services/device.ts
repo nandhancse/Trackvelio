@@ -1,11 +1,15 @@
 import { NativeModules } from 'react-native'
+import { serverOrigin } from './serverAddress'
 
 export type EvidenceCounts = { pending: number; failed: number }
+export type Server = { apiUrl: string; controllerUrl: string }
 
 export const device = NativeModules.TrackVelioDevice as {
   apiUrl: string
   controllerUrl: string
   debug: boolean
+  loadServer(): Promise<string | null>
+  saveServer(value: string): Promise<void>
   loadCamera(): Promise<string | null>
   saveCamera(value: string | null): Promise<void>
   setCameraWindow(landscape: boolean, keepAwake: boolean): void
@@ -29,8 +33,13 @@ export function siteAddress(value: string): URL {
   return url
 }
 
-export function dashboardLink(code?: string | null): string {
-  const url = siteAddress(device.controllerUrl)
+export function configuredServer(value: string): Server {
+  const origin = serverOrigin(value, device.debug)
+  return { apiUrl: origin, controllerUrl: origin }
+}
+
+export function dashboardLink(server: Server, code?: string | null): string {
+  const url = siteAddress(server.controllerUrl)
   url.searchParams.set('connect', '1')
   return url.toString().split('#')[0] + (code ? '#pair=' + code : '')
 }

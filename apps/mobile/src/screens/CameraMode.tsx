@@ -3,20 +3,20 @@ import { ScrollView, Share, StyleSheet, Text, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { Button, Copy, Heading, Label, Panel, ink, styles } from '../components/ui'
 import { LiveCamera } from '../camera/LiveCamera'
-import { dashboardLink, device } from '../services/device'
+import { dashboardLink, device, type Server } from '../services/device'
 import { useCameraPairing } from '../services/useCameraPairing'
 
-export function CameraMode() {
-  const pairing = useCameraPairing()
+export function CameraMode({ server }: { server: Server }) {
+  const pairing = useCameraPairing(server)
   const { camera, error, expired, working, replace } = pairing
   const [message, setMessage] = useState('')
-  if (camera?.status === 'paired' && !expired) return <LiveCamera camera={camera} revoked={pairing.revoked} />
+  if (camera?.status === 'paired' && !expired) return <LiveCamera server={server} camera={camera} revoked={pairing.revoked} />
 
   let link: string | null = null
   let qr: string | null = null
   try {
-    link = dashboardLink()
-    if (!expired && camera?.connection_code) qr = dashboardLink(camera.connection_code)
+    link = dashboardLink(server)
+    if (!expired && camera?.connection_code) qr = dashboardLink(server, camera.connection_code)
   } catch { /* The pairing message already reports a missing server configuration. */ }
 
   return <ScrollView contentContainerStyle={styles.content}>

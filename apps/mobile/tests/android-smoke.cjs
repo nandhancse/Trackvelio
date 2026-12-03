@@ -7,8 +7,12 @@ const { chromium } = require('../../web/node_modules/playwright-core')
 
 const serial = process.env.TRACKVELIO_ANDROID_TEST_SERIAL
 const base = process.env.TRACKVELIO_ANDROID_TEST_WEB
+const configuredAddress = process.env.TRACKVELIO_ANDROID_TEST_SERVER
 if (!/^emulator-[0-9]+$/.test(serial || '') || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '')) {
   throw Error('Set TRACKVELIO_ANDROID_TEST_SERIAL and TRACKVELIO_ANDROID_TEST_WEB for a disposable emulator.')
+}
+if (configuredAddress && !/^http:\/\/10\.0\.2\.2:\d+$/.test(configuredAddress)) {
+  throw Error('Use the emulator host alias for TRACKVELIO_ANDROID_TEST_SERVER.')
 }
 const adbBin = process.env.ANDROID_HOME ? resolve(process.env.ANDROID_HOME, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb'
 const adb = (...args) => execFileSync(adbBin, ['-s', serial, ...args], { windowsHide: true, timeout: 60000, encoding: 'utf8' })
@@ -49,25 +53,43 @@ function findControl(matches, label, direction) {
   }, 'Android did not show ' + label)
 }
 
+function tapNode(target) {
+  const [l, t, r, b] = target.bounds.match(/\d+/g).map(Number)
+  adb('shell', 'input', 'tap', String(Math.round((l + r) / 2)), String(Math.round((t + b) / 2)))
+}
+
 async function tap(label, direction) {
   const target = await findControl(node => node.clickable === 'true' && node.enabled === 'true' && [node.text, node['content-desc']]
     .some(value => value?.toLowerCase() === label.toLowerCase()), label, direction)
-  const [l, t, r, b] = target.bounds.match(/\d+/g).map(Number)
-  adb('shell', 'input', 'tap', String(Math.round((l + r) / 2)), String(Math.round((t + b) / 2)))
+  tapNode(target)
 }
 
 async function main() {
   adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
   await tap('Teacher Dashboard')
+  if (configuredAddress) {
+    await findControl(item => item.text?.startsWith('Could not reach the dashboard.'), 'dashboard recovery screen')
+    await tap('Server Settings')
+    tapNode(await findControl(item => item.class === 'android.widget.EditText', 'dashboard address input'))
+    adb('shell', 'input', 'text', configuredAddress)
+    await tap('Save and connect', 'down')
+  }
   await findControl(item => [item.text, item['content-desc']].some(value => value === 'Type Code'),
     'teacher pairing page')
   console.log('The Android Teacher Dashboard opened the existing pairing page.')
+  if (configuredAddress) {
+    adb('shell', 'am', 'force-stop', app)
+    adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
+    await tap('Teacher Dashboard')
+    await findControl(item => item.text === 'Type Code' || item['content-desc'] === 'Type Code', 'saved dashboard address')
+    console.log('Server Settings recovered from unreachable localhost and survived an app restart.')
+  }
   await tap('Back')
   await tap('Camera Mode')
   const code = await until(() => nodes().find(item => /^[0-9]{6}$/.test(item.text))?.text, 'Android did not show the pairing code')
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu'] })
   try {
-    const teacher = await browser.newPage({ viewport: { width: 1100, height: 850 } })
+    const teacher = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
     const screenshot = execFileSync(adbBin, ['-s', serial, 'exec-out', 'screencap', '-p'], {
       windowsHide: true, timeout: 20000, maxBuffer: 8 * 1024 * 1024,
     })
@@ -84,6 +106,7 @@ async function main() {
     }, screenshot.toString('base64'))
     assert.ok(qr && new URL(qr).searchParams.get('connect') === '1' && new URL(qr).hash === '#pair=' + code,
       'The displayed Android QR did not decode to the same pairing code')
+    if (configuredAddress) assert.equal(new URL(qr).origin, configuredAddress)
     console.log('Android pairing QR decoded to the same code as the Camera Mode screen.')
     const button = name => teacher.getByRole('button', { name, exact: true })
     await teacher.goto(base + '/?connect=1')
