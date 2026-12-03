@@ -71,6 +71,8 @@ node apps/mobile/tests/android-smoke.cjs
 
 For the signed release smoke test on a disposable emulator, use `https://trackvelio-production.up.railway.app` as `TRACKVELIO_ANDROID_TEST_WEB`. This exercises live pairing, the preview, manual photo analysis when enabled, and the Start and End acknowledgments using a fresh test session.
 
+To test bib reading, start that emulator with a licensed fixture photo as its rear camera source using `-camera-back imagefile:<absolute path>`. Set `TRACKVELIO_ANDROID_TEST_EXPECTED_BIB` to the digits clearly visible on a person's chest. The smoke test then requires that reading from the camera photo.
+
 ### Evidence retention
 
 Use authorized footage and store test media in a separate local Django database and private media directory. Document who can review evidence and how long to keep it before collecting participant photographs. Remove disposable test media after verification. Preserve unsent files on each Android device until the server confirms both the observation and its JPEG. Clearing Android app data removes this camera's pairing and all unsent evidence. The backend's protected photo and history endpoints remain the access point for teacher review.

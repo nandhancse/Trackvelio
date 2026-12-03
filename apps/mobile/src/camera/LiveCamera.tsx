@@ -26,11 +26,12 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
   const [sample, setSample] = useState<Sample>()
   const [previewReady, setPreviewReady] = useState(false)
   const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'analysis' | 'evidence' | null>(null)
   const [offline, setOffline] = useState(false)
   const [evidence, setEvidence] = useState({ pending: 0, failed: 0 })
   const [poseReady, setPoseReady] = useState(false)
   const [inspection, setInspection] = useState<Inspection>()
+  const [analysisError, setAnalysisError] = useState('')
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 })
   const [calibrating, setCalibrating] = useState(false)
   const [draft, setDraft] = useState<Point[]>([])
@@ -157,7 +158,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
       setMessage('Wait for a running race and a server clock sample.')
       return
     }
-    setBusy(true)
+    setBusy('evidence')
     try {
       const photo = await photos.capturePhotoToFile({}, {})
       const id = await device.newEventId()
@@ -177,20 +178,21 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
     } catch (failure) {
       setMessage(failure instanceof Error ? failure.message : 'Could not save the camera photo.')
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
   async function inspectPhoto() {
-    setBusy(true)
+    setBusy('analysis')
     setInspection(undefined)
+    setAnalysisError('')
     try {
       const photo = await photos.capturePhotoToFile({}, {})
       setInspection(JSON.parse(await device.inspectCapture(photo.filePath)) as Inspection)
     } catch (failure) {
-      setMessage(failure instanceof Error ? failure.message : 'Could not inspect the captured photo.')
+      setAnalysisError(failure instanceof Error ? failure.message : 'Could not analyze the captured photo.')
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
@@ -253,17 +255,21 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
         <Copy>{sample ? 'Delivered ' + sample.fps.toFixed(1) + ' FPS · ' + sample.width + '×' + sample.height +
           ' · Estimated frame gaps ' + sample.estimatedGaps : 'Waiting for frame measurements'}</Copy>
         <Copy>{poseReady ? 'Local pose model available' : 'Local pose model unavailable'}</Copy>
-        <Button disabled={busy || !poseReady || !previewReady || monitoring} title="Analyze a camera photo"
+        <Button disabled={busy !== null || !poseReady || !previewReady || monitoring} title="Analyze a camera photo"
           onPress={() => { void inspectPhoto() }} />
-        {inspection && <Copy>{inspection.people.length} detected · Pose {inspection.inference_ms.toFixed(0)} ms ·
-          Decode and OCR {inspection.decode_ocr_ms.toFixed(0)} ms. Possible numbers {inspection.people.map(person =>
-            person.possible_number ?? 'Unknown').join(', ') || 'None'}.</Copy>}
+        <View accessibilityLiveRegion="polite">
+          {busy === 'analysis' && <Copy>Analyzing photo…</Copy>}
+          {!!analysisError && <Copy>{analysisError}</Copy>}
+          {inspection && <Copy>{inspection.people.length} detected · Pose {inspection.inference_ms.toFixed(0)} ms ·
+            Decode and OCR {inspection.decode_ocr_ms.toFixed(0)} ms. Possible numbers {inspection.people.map(person =>
+              person.possible_number ?? 'Unknown').join(', ') || 'None'}.</Copy>}
+        </View>
         <Button disabled={monitoring} title={prefer60 ? 'Prefer 30 FPS' : 'Prefer 60 FPS'} onPress={() => {
           setPreviewReady(false); setSample(undefined); setPrefer60(value => !value); restart(value => value + 1)
         }} />
         {device.debug && <>
           <Label>Development simulation</Label>
-          <Button disabled={!monitoring || busy} title="Queue simulated crossing with camera photo"
+          <Button disabled={!monitoring || busy !== null} title="Queue simulated crossing with camera photo"
             onPress={() => { void saveTestPhoto() }} />
           <Button title={offline ? 'Resume connection' : 'Pause connection for test'} onPress={() => setOffline(value => !value)} />
         </>}

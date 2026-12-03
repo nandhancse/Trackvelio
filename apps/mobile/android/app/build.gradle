@@ -18,8 +18,8 @@ android {
         applicationId "com.trackveliomobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.0.2"
+        versionCode 5
+        versionName "1.0.3"
         buildConfigField "String", "API_URL", groovy.json.JsonOutput.toJson(
             providers.gradleProperty("trackvelio.apiUrl").getOrElse("http://127.0.0.1:8000"))
         buildConfigField "String", "CONTROLLER_URL", groovy.json.JsonOutput.toJson(
@@ -39,7 +39,7 @@ android {
                 providers.gradleProperty("trackvelio.controllerUrl").getOrElse(hostedUrl))
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
 

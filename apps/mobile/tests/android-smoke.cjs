@@ -8,6 +8,7 @@ const { chromium } = require('../../web/node_modules/playwright-core')
 const serial = process.env.TRACKVELIO_ANDROID_TEST_SERIAL
 const base = process.env.TRACKVELIO_ANDROID_TEST_WEB
 const configuredAddress = process.env.TRACKVELIO_ANDROID_TEST_SERVER
+const expectedBib = process.env.TRACKVELIO_ANDROID_TEST_EXPECTED_BIB
 const hostedRelease = base === 'https://trackvelio-production.up.railway.app'
 if (!/^emulator-[0-9]+$/.test(serial || '') || (!hostedRelease && !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || ''))) {
   throw Error('Set TRACKVELIO_ANDROID_TEST_SERIAL and TRACKVELIO_ANDROID_TEST_WEB for a disposable emulator.')
@@ -15,6 +16,7 @@ if (!/^emulator-[0-9]+$/.test(serial || '') || (!hostedRelease && !/^http:\/\/12
 if (configuredAddress && !/^http:\/\/10\.0\.2\.2:\d+$/.test(configuredAddress)) {
   throw Error('Use the emulator host alias for TRACKVELIO_ANDROID_TEST_SERVER.')
 }
+if (expectedBib && !/^\d{1,4}$/.test(expectedBib)) throw Error('The test bib must contain up to four digits.')
 const adbBin = process.env.ANDROID_HOME ? resolve(process.env.ANDROID_HOME, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb'
 const adb = (...args) => execFileSync(adbBin, ['-s', serial, ...args], { windowsHide: true, timeout: 60000, encoding: 'utf8' })
 const app = 'com.trackveliomobile'
@@ -129,10 +131,14 @@ async function main() {
     console.log('Android acknowledged the teacher’s directed connection test.')
     const measurements = await findControl(item => /^Delivered [\d.]+ FPS/.test(item.text), 'delivered FPS', 'down')
     console.log(measurements.text)
-    if (process.env.TRACKVELIO_ANDROID_TEST_MODEL === '1') {
+    if (process.env.TRACKVELIO_ANDROID_TEST_MODEL === '1' || expectedBib) {
       await tap('Analyze a camera photo', 'down')
       const inspection = await findControl(item => /^\d+ detected · Pose/.test(item.text), 'analyzed photograph', 'down')
       console.log(inspection.text)
+      if (expectedBib) {
+        const bibs = inspection.text.match(/Possible numbers (.*)\.$/)?.[1].split(', ')
+        assert.ok(bibs?.includes(expectedBib), 'Android did not read the expected bib from the test image.')
+      }
     }
     if (hostedRelease) {
       assert.ok(nodes().every(item => !/Development simulation|Queue simulated crossing/.test(item.text)))
