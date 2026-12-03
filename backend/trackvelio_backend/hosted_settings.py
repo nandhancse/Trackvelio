@@ -1,15 +1,26 @@
 import os
+from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
 from .settings import *  # noqa: F403
 
-PUBLIC_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME") or os.environ.get("TRACKVELIO_PUBLIC_HOST")
+RAILWAY_HOST = os.environ.get("RAILWAY_PUBLIC_DOMAIN")
+PUBLIC_HOST = RAILWAY_HOST or os.environ.get("RENDER_EXTERNAL_HOSTNAME") or os.environ.get("TRACKVELIO_PUBLIC_HOST")
 if not PUBLIC_HOST or not os.environ.get("TRACKVELIO_SECRET_KEY"):
     raise ImproperlyConfigured("Set the public hostname and TRACKVELIO_SECRET_KEY for hosted TrackVelio.")
 
 ALLOWED_HOSTS = [PUBLIC_HOST]
 WS_ORIGINS = [f"https://{PUBLIC_HOST}"]
+if RAILWAY_HOST:
+    ALLOWED_HOSTS.append("healthcheck.railway.app")
+    mount = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
+    if not mount or not Path(mount).is_dir():
+        raise ImproperlyConfigured("Attach a persistent volume for Railway race history and photos.")
+    data = Path(mount)
+    DATABASES = {"default": {**DATABASES["default"], "NAME": data / "trackvelio.sqlite3"}}  # noqa: F405
+    MEDIA_ROOT = data / "private-evidence"
+
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

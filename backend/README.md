@@ -19,11 +19,19 @@ Daphne provides `runserver` and loads the Channels ASGI application. SQLite stor
 
 ## Pair across internet connections
 
-Deploy the [Render Blueprint](../render.yaml) to serve the built teacher dashboard, REST API, and WebSockets on the same HTTPS address. For a Render Blueprint, select the branch with this file and use the generated `onrender.com` address. Render supplies the hostname and creates a secret. A different HTTPS reverse proxy can use the same settings module with `TRACKVELIO_PUBLIC_HOST` and `TRACKVELIO_SECRET_KEY`. Point that proxy to a single Daphne process and forward WebSocket upgrades.
+Serve the built teacher dashboard, REST API, and WebSockets on the same HTTPS address. A different HTTPS reverse proxy can use the same settings module with `TRACKVELIO_PUBLIC_HOST` and `TRACKVELIO_SECRET_KEY`. Point that proxy to a single Daphne process and forward WebSocket upgrades.
 
 In TrackVelio Android v1.0.1 or later, save the HTTPS address in **Server Settings**, then open **Camera Mode**. The teacher opens the dashboard address with `/?connect=1`, scans the camera’s QR, or enters the six-digit code. The QR contains the pairing code in a URL fragment. Pairing exchanges the code once for a teacher credential over HTTPS. The camera and teacher can use separate internet connections. Camera processing stays on the Android device.
 
-After deploying, confirm `/api/health/` returns `{"status":"ok"}` before pairing. Use the free Render service for test races. It sleeps when idle, and its SQLite database and photos can be lost on a restart or redeploy. Durable race history requires persistent storage before using the service for live meets. [Render free service limits](https://render.com/docs/free#free-web-services).
+After deploying, confirm `/api/health/` returns `{"status":"ok"}` before pairing.
+
+### Railway
+
+Deploy one service from the repository root. Railway detects the [Dockerfile](../Dockerfile), which builds the web dashboard and starts Daphne after applying migrations. Give the service a generated public domain on port 8000, set `PORT=8000` and a randomly generated `TRACKVELIO_SECRET_KEY`, and mount a persistent volume at `/data`. Keep one service replica because live messages use the in-memory Channels layer. TrackVelio stores SQLite and private evidence on the mounted volume. [Railway Dockerfiles](https://docs.railway.com/builds/dockerfiles) · [Railway volumes](https://docs.railway.com/volumes)
+
+### Render preview
+
+Select the branch containing the [Render Blueprint](../render.yaml) and use the generated `onrender.com` address. Render supplies the hostname and creates a secret. The free service sleeps when idle and discards its SQLite database and photos when the service stops or redeploys. [Render free service limits](https://render.com/docs/free#free-web-services)
 
 ## Call the API
 
