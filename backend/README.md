@@ -17,6 +17,14 @@ py -3.12 -m venv .venv
 
 Daphne provides `runserver` and loads the Channels ASGI application. SQLite stores local sessions and devices in the ignored `backend/db.sqlite3` file. The in-memory channel layer shares events within one Daphne process. [Channels setup](https://channels.readthedocs.io/en/stable/installation.html) · [In-memory channel layer](https://channels.readthedocs.io/en/stable/topics/channel_layers.html#in-memory-channel-layer).
 
+## Pair across internet connections
+
+Deploy the [Render Blueprint](../render.yaml) to serve the built teacher dashboard, REST API, and WebSockets on the same HTTPS address. For a Render Blueprint, select the branch with this file and use the generated `onrender.com` address. Render supplies the hostname and creates a secret. A different HTTPS reverse proxy can use the same settings module with `TRACKVELIO_PUBLIC_HOST` and `TRACKVELIO_SECRET_KEY`. Point that proxy to a single Daphne process and forward WebSocket upgrades.
+
+In TrackVelio Android v1.0.1 or later, save the HTTPS address in **Server Settings**, then open **Camera Mode**. The teacher opens the dashboard address with `/?connect=1`, scans the camera’s QR, or enters the six-digit code. The QR contains the pairing code in a URL fragment. Pairing exchanges the code once for a teacher credential over HTTPS. The camera and teacher can use separate internet connections. Camera processing stays on the Android device.
+
+After deploying, confirm `/api/health/` returns `{"status":"ok"}` before pairing. Use the free Render service for test races. It sleeps when idle, and its SQLite database and photos can be lost on a restart or redeploy. Durable race history requires persistent storage before using the service for live meets. [Render free service limits](https://render.com/docs/free#free-web-services).
+
 ## Call the API
 
 Run these requests from a second PowerShell window while the server is running.

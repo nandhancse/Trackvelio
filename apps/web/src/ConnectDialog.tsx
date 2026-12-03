@@ -92,7 +92,7 @@ export function ConnectDialog({ onClose, onConnected, reconnecting = false, demo
     } catch (reason) {
       if (pendingRequest.current !== request) return
       setError(request.signal.aborted ? 'Connection timed out. Check the camera session before trying again.'
-        : reason instanceof TypeError ? 'Could not reach Django. Check the local backend.'
+        : reason instanceof TypeError ? 'Could not reach TrackVelio. Check your connection and try again.'
           : reason instanceof Error ? reason.message : 'Pairing failed. Try again.')
       setStatus('error')
     } finally {

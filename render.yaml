@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: trackvelio
+    runtime: python
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: npm --prefix apps/web ci && npm --prefix apps/web run build && python -m pip install -r backend/requirements-hosted.txt
+    startCommand: cd backend && python manage.py migrate --noinput && exec daphne -b 0.0.0.0 -p "$PORT" trackvelio_backend.asgi:application
+    healthCheckPath: /api/health/
+    envVars:
+      - key: NODE_VERSION
+        value: "24.13.1"
+      - key: PYTHON_VERSION
+        value: "3.12.10"
+      - key: DJANGO_SETTINGS_MODULE
+        value: trackvelio_backend.hosted_settings
+      - key: TRACKVELIO_SECRET_KEY
+        generateValue: true

@@ -50,7 +50,7 @@ export function isDevice(value: unknown): value is DeviceInfo {
 async function responseData(response: Response) {
   const data = await response.json().catch(() => null)
   if (!response.ok) {
-    const detail = typeof data?.detail === 'string' ? data.detail : 'Pairing service unavailable. Check that Django is running.'
+    const detail = typeof data?.detail === 'string' ? data.detail : 'Pairing service unavailable. Check the server address and try again.'
     throw new Error(detail)
   }
   return data
