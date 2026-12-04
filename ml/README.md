@@ -45,7 +45,25 @@ Use a separate research environment for YOLO. The measured CPU run used `pip ins
 | `yolov8n-pose.pt` | 6,832,633 | `c6fa93dd1ee4a2c18c900a45c1d864a1c6f7aba75d84f91648a30b7fb641d212` |
 | `yolo11n-pose.pt` | 6,255,593 | `869e83fcdffdc7371fa4e34cd8e51c838cc729571d1635e5141e3075e9319dc0` |
 
-`export_yolo_pose.py` accepts a local checkpoint and exports FP32, FP16 or INT8 in the installed Ultralytics environment. INT8 requires a dataset YAML with authorized representative data. Validate conversion by running the original and converted model on the same images and comparing boxes, keypoints and scores. Export parity and RTX benchmarking remain pending. Ultralytics documents AGPL and separate commercial terms for its code and models. This branch uses the separately licensed MoveNet model for the Android diagnostic and keeps YOLO weights in the research environment. [Ultralytics license terms](https://www.ultralytics.com/license)
+`export_yolo_pose.py` accepts a local checkpoint and exports FP32, FP16 or INT8. INT8 requires a dataset YAML with authorized representative data. RTX benchmarking remains pending. Ultralytics documents AGPL and separate commercial terms for its code and models. Review the terms and project licensing before distributing a build containing YOLO weights. [Ultralytics license terms](https://www.ultralytics.com/license)
+
+### Android YOLO Pose experiment
+
+The local Android test build uses the pinned YOLO11n Pose checkpoint and a 320×320 FP32 LiteRT model. Install `onnx2tf==2.6.5` in the YOLO export environment. Run the direct exporter and compare the result against the checkpoint with authorized runner photos.
+
+```powershell
+python -m pip install 'onnx2tf==2.6.5'
+python ml/export_yolo_pose.py runtime/yolo11n-pose.pt --size 320 --format fp32 --direct
+python ml/verify_yolo_pose_export.py runtime/yolo11n-pose.pt runtime/yolo11n-pose-litert/yolo11n-pose-normalized_float32.tflite runtime/runner-test.jpg
+```
+
+The input is `[1, 320, 320, 3]` RGB float32 in the range 0 to 1. The output is `[1, 56, 2100]` float32. Channels contain centre-format boxes, person scores and 17 COCO keypoints. Box and point coordinates are normalized to the letterboxed input. Android maps them back to the photo and suppresses overlapping predictions. The output cap is 12 people per photo.
+
+The tested FP32 artifact uses 11,636,740 bytes. SHA-256 is `8c80db414b993ef1f93662ba89edd3e1c06e6ff39763305482f55bf097078fed`. Person counts matched the checkpoint on all six sampled photos from the two clips. Confident boxes and keypoints were within three input pixels and person scores within 0.02 of the checkpoint. Median LiteRT inference was 117.9 ms on the laptop CPU for those photos. The FP16 export failed to prepare a convolution on the desktop CPU interpreter. Physical-phone latency, sustained camera performance and crossing accuracy remain to be measured.
+
+The test APK uses the existing photo analysis button and bib OCR. All crops share an eight-second OCR wait budget per photo. A timed-out crop can finish in the background before the engine starts another OCR task. Detected people can appear with unknown bib numbers. Streaming inference, race crossing submission and ranking are later integration steps. [Android test setup](../apps/mobile/README.md#yolo-pose-test-build)
+
+The signed test APK matched the checkpoint counts on all six photos in the Android emulator and returned 17 keypoints for each detection. It read `18` from a separate controlled OCR crop. These checks exercise the installed model and OCR runtime on Android.
 
 ## Dependencies
 

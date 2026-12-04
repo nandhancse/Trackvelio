@@ -43,6 +43,19 @@ Run `:app:assembleRelease` with the same model directory for a reduced-size rele
 
 From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the verified Google model in the ignored runtime directory. Pass `-Ptrackvelio.modelDir=<absolute path to runtime/mobile-models/android-assets>` to Gradle to include the 9.6 MB asset and enable the camera-photograph diagnostic. Android uses LiteRT Interpreter 1.4.2 with the React Native 0.88 Kotlin toolchain. [Model benchmark and license](../../ml/README.md) · [LiteRT Android versions](https://developers.google.com/edge/litert/android)
 
+### YOLO Pose test build
+
+Export the verified FP32 candidate and copy it into a dedicated local assets folder under the filename `yolo11n-pose.tflite`. Use the debug build from `apps/mobile/android` with that folder and the server address you want to test. The APK installs as **TrackVelio Pose Test** with its own pairing. [Export and verification](../../ml/README.md#android-yolo-pose-experiment)
+
+```powershell
+$yoloAssets = (Resolve-Path '../../../runtime/yolo-pose-assets').Path
+$server = 'https://trackvelio-production.up.railway.app'
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest "-Ptrackvelio.yoloPoseDir=$yoloAssets" "-Ptrackvelio.apiUrl=$server" "-Ptrackvelio.controllerUrl=$server"
+adb install -r .\app\build\outputs\apk\debug\app-debug.apk
+```
+
+Pair with the teacher browser and open **Camera Mode**. The **Camera Tools** panel names **YOLO11n Pose**. Tap **Analyze a camera photo** in standby to view the person count, timings and any bib candidates. Keep the test APK and model weights in local evaluation storage until distribution licensing is resolved.
+
 ## Phone validation
 
 1. Pair from Camera Mode using the six digits, the phone's system camera to open the QR link, or a QR image selected in the teacher dashboard. Add a second camera from the dashboard header.

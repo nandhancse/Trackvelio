@@ -21,7 +21,7 @@ export const device = NativeModules.TrackVelioDevice as {
   markEvidence(scope: string, id: string, stage: 'event' | 'photo' | 'failed' | 'confirmed'): Promise<void>
   evidenceCounts(scope: string): Promise<EvidenceCounts>
   retryFailedEvidence(scope: string): Promise<void>
-  checkPose(): Promise<boolean>
+  checkPose(): Promise<string | null>
   inspectCapture(imagePath: string): Promise<string>
 }
 

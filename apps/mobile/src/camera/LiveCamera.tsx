@@ -29,7 +29,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
   const [busy, setBusy] = useState<'analysis' | 'evidence' | null>(null)
   const [offline, setOffline] = useState(false)
   const [evidence, setEvidence] = useState({ pending: 0, failed: 0 })
-  const [poseReady, setPoseReady] = useState(false)
+  const [poseModel, setPoseModel] = useState<string | null>(null)
   const [inspection, setInspection] = useState<Inspection>()
   const [analysisError, setAnalysisError] = useState('')
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 })
@@ -77,7 +77,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
   }, [])
   useEffect(() => {
     let mounted = true
-    void device.checkPose().then(ready => { if (mounted) setPoseReady(ready) }, () => {})
+    void device.checkPose().then(model => { if (mounted) setPoseModel(model) }, () => {})
     return () => { mounted = false }
   }, [])
   useEffect(() => {
@@ -254,8 +254,8 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
         <Copy>Requested {requestedRate} FPS · Selected {selectedRate ?? '—'} FPS</Copy>
         <Copy>{sample ? 'Delivered ' + sample.fps.toFixed(1) + ' FPS · ' + sample.width + '×' + sample.height +
           ' · Estimated frame gaps ' + sample.estimatedGaps : 'Waiting for frame measurements'}</Copy>
-        <Copy>{poseReady ? 'Local pose model available' : 'Local pose model unavailable'}</Copy>
-        <Button disabled={busy !== null || !poseReady || !previewReady || monitoring} title="Analyze a camera photo"
+        <Copy>{poseModel ? `Local pose model available · ${poseModel}` : 'Local pose model unavailable'}</Copy>
+        <Button disabled={busy !== null || !poseModel || !previewReady || monitoring} title="Analyze a camera photo"
           onPress={() => { void inspectPhoto() }} />
         <View accessibilityLiveRegion="polite">
           {busy === 'analysis' && <Copy>Analyzing photo…</Copy>}

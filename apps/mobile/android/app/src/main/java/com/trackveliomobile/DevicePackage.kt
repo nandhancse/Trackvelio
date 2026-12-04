@@ -147,7 +147,7 @@ internal class DeviceModule(private val context: ReactApplicationContext) : Reac
     }
 
     @ReactMethod
-    fun checkPose(promise: Promise) = promise.resolve(context.assets.list("")?.contains("pose.tflite") == true)
+    fun checkPose(promise: Promise) = promise.resolve(PoseModel.included(context)?.label)
 
     @ReactMethod
     fun inspectCapture(imagePath: String, promise: Promise) {
