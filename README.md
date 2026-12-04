@@ -77,3 +77,7 @@ SQLite and the in-memory Channels layer support one local Daphne process. Scorin
 - [Environment and reference audit](docs/development-setup.md)
 - [Frontend review guide](docs/frontend-design.md)
 - [Brand and sample evidence assets](docs/frontend-assets.md)
+
+## License
+
+TrackVelio project code is available under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). Third-party components and assets retain their own terms. See [model dependencies](ml/README.md) and [font and image credits](docs/frontend-assets.md).
