@@ -50,11 +50,15 @@ Export the verified FP32 candidate and copy it into a dedicated local assets fol
 ```powershell
 $yoloAssets = (Resolve-Path '../../../runtime/yolo-pose-assets').Path
 $server = 'https://trackvelio-production.up.railway.app'
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest "-Ptrackvelio.yoloPoseDir=$yoloAssets" "-Ptrackvelio.apiUrl=$server" "-Ptrackvelio.controllerUrl=$server"
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest "-Ptrackvelio.yoloPoseDir=$yoloAssets" '-PreactNativeArchitectures=arm64-v8a,x86_64' "-Ptrackvelio.apiUrl=$server" "-Ptrackvelio.controllerUrl=$server"
 adb install -r .\app\build\outputs\apk\debug\app-debug.apk
 ```
 
-Pair with the teacher browser and open **Camera Mode**. The **Camera Tools** panel names **YOLO11n Pose**. Tap **Analyze a camera photo** in standby to view the person count, timings and any bib candidates. Keep the test APK and model weights in local evaluation storage until distribution licensing is resolved.
+Pair with the teacher browser and open **Camera Mode**. The **Camera Tools** panel names **YOLO11n Pose**. Tap **Analyze a camera photo** in standby to view the person count, timings and any bib candidates. Download the APK and the two model files from the [YOLO Pose preview release](https://github.com/nandhancse/Trackvelio/releases/tag/v1.0.3-pose-test). The release tag identifies the matching source. To rebuild the preview with the same model, put the released yolo11n-pose.tflite in runtime/yolo-pose-assets and run the build above. The original yolo11n-pose.pt is the input to the export script. Keep both model files in ignored storage.
+
+Google ML Kit provides on-device text recognition for bib candidates. Its terms and privacy policy apply to that SDK, including its use of performance metrics. [ML Kit terms and privacy](https://developers.google.com/ml-kit/terms)
+
+The preview uses a debug signature and installs alongside the regular app. The verified workflow is still-photo analysis on an emulator. Physical-device performance, live runner detection and finish-line accuracy require further testing.
 
 ## Phone validation
 

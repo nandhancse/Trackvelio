@@ -45,7 +45,7 @@ Use a separate research environment for YOLO. The measured CPU run used `pip ins
 | `yolov8n-pose.pt` | 6,832,633 | `c6fa93dd1ee4a2c18c900a45c1d864a1c6f7aba75d84f91648a30b7fb641d212` |
 | `yolo11n-pose.pt` | 6,255,593 | `869e83fcdffdc7371fa4e34cd8e51c838cc729571d1635e5141e3075e9319dc0` |
 
-`export_yolo_pose.py` accepts a local checkpoint and exports FP32, FP16 or INT8. INT8 requires a dataset YAML with authorized representative data. RTX benchmarking remains pending. Ultralytics documents AGPL and separate commercial terms for its code and models. Review the terms and project licensing before distributing a build containing YOLO weights. [Ultralytics license terms](https://www.ultralytics.com/license)
+`export_yolo_pose.py` accepts a local checkpoint and exports FP32, FP16 or INT8. INT8 requires a dataset YAML with authorized representative data. RTX benchmarking remains pending. The TrackVelio YOLO preview distributes the converted Ultralytics YOLO11n Pose checkpoint under AGPL-3.0. The original checkpoint, converted model and matching TrackVelio source are available from the [preview release](https://github.com/nandhancse/Trackvelio/releases/tag/v1.0.3-pose-test). [Ultralytics license terms](https://www.ultralytics.com/license)
 
 ### Android YOLO Pose experiment
 
