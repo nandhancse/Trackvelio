@@ -38,7 +38,7 @@ internal enum class PoseModel(val asset: String, val label: String) {
     companion object {
         fun included(context: Context): PoseModel? {
             val assets = context.assets.list("").orEmpty()
-            return entries.firstOrNull { (BuildConfig.DEBUG || it == MOVENET) && it.asset in assets }
+            return entries.firstOrNull { it.asset in assets }
         }
     }
 }

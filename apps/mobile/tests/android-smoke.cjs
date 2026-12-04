@@ -19,7 +19,10 @@ if (configuredAddress && !/^http:\/\/10\.0\.2\.2:\d+$/.test(configuredAddress)) 
 if (expectedBib && !/^\d{1,4}$/.test(expectedBib)) throw Error('The test bib must contain up to four digits.')
 const adbBin = process.env.ANDROID_HOME ? resolve(process.env.ANDROID_HOME, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb'
 const adb = (...args) => execFileSync(adbBin, ['-s', serial, ...args], { windowsHide: true, timeout: 60000, encoding: 'utf8' })
-const app = 'com.trackveliomobile'
+const app = process.env.TRACKVELIO_ANDROID_TEST_PACKAGE || 'com.trackveliomobile'
+if (!['com.trackveliomobile', 'com.trackveliomobile.pose'].includes(app)) {
+  throw Error('Use the standard TrackVelio or YOLO preview package.')
+}
 
 function nodes() {
   try {
@@ -68,7 +71,7 @@ async function tap(label, direction) {
 }
 
 async function main() {
-  adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
+  adb('shell', 'am', 'start', '-W', '-n', app + '/com.trackveliomobile.MainActivity')
   await tap('Teacher Dashboard')
   if (configuredAddress) {
     await findControl(item => item.text?.startsWith('Could not reach the dashboard.'), 'dashboard recovery screen')
@@ -82,7 +85,7 @@ async function main() {
   console.log('The Android Teacher Dashboard opened the existing pairing page.')
   if (configuredAddress) {
     adb('shell', 'am', 'force-stop', app)
-    adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
+    adb('shell', 'am', 'start', '-W', '-n', app + '/com.trackveliomobile.MainActivity')
     await tap('Teacher Dashboard')
     await findControl(item => item.text === 'Type Code' || item['content-desc'] === 'Type Code', 'saved dashboard address')
     console.log('Server Settings recovered from unreachable localhost and survived an app restart.')
@@ -131,6 +134,9 @@ async function main() {
     console.log('Android acknowledged the teacher’s directed connection test.')
     const measurements = await findControl(item => /^Delivered [\d.]+ FPS/.test(item.text), 'delivered FPS', 'down')
     console.log(measurements.text)
+    if (app === 'com.trackveliomobile.pose') {
+      await findControl(item => item.text === 'Local pose model available · YOLO11n Pose', 'YOLO11n Pose asset', 'down')
+    }
     if (process.env.TRACKVELIO_ANDROID_TEST_MODEL === '1' || expectedBib) {
       await tap('Analyze a camera photo', 'down')
       const inspection = await findControl(item => /^\d+ detected · Pose/.test(item.text), 'analyzed photograph', 'down')
@@ -196,7 +202,7 @@ async function main() {
     await tap('Queue simulated crossing with camera photo', 'up')
     await findControl(item => /· 1 pending$/.test(item.text), 'saved offline observation', 'up')
     adb('shell', 'am', 'force-stop', app)
-    adb('shell', 'am', 'start', '-W', '-n', app + '/.MainActivity')
+    adb('shell', 'am', 'start', '-W', '-n', app + '/com.trackveliomobile.MainActivity')
     await tap('Camera Mode')
     await button('2 cameras online').waitFor({ timeout: 40000 })
     const crossings = base + '/api/results/sessions/' + grant.session_id + '/races/' + race.id + '/crossings/'
