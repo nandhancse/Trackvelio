@@ -20,8 +20,8 @@ android {
         applicationId(yoloDir == null ? "com.trackveliomobile" : "com.trackveliomobile.pose")
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName(yoloDir == null ? "1.0.4" : "1.0.4-pose-preview")
+        versionCode 7
+        versionName(yoloDir == null ? "1.0.5" : "1.0.5-pose-preview")
         if (yoloDir != null) resValue "string", "app_name", "TrackVelio Pose Test"
         buildConfigField "String", "API_URL", groovy.json.JsonOutput.toJson(
             providers.gradleProperty("trackvelio.apiUrl").getOrElse("http://127.0.0.1:8000"))

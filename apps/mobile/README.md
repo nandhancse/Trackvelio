@@ -45,7 +45,7 @@ From the repository root, run `py -3.12 ml/prepare_movenet.py`. This stages the 
 
 ### YOLO Pose test build
 
-Download the verified FP32 model from the [YOLO Pose preview release](https://github.com/nandhancse/Trackvelio/releases/tag/v1.0.4-pose-preview), or export it locally. Put `yolo11n-pose.tflite` in `runtime/yolo-pose-assets` and run the release build from `apps/mobile/android`. The APK installs as **TrackVelio Pose Test** with its own pairing. [Export and verification](../../ml/README.md#android-yolo-pose-experiment)
+Download the fine-tuned FP32 model from the [YOLO Pose preview release](https://github.com/nandhancse/Trackvelio/releases/tag/v1.0.5-pose-preview), or export its checkpoint locally. Put `yolo11n-pose.tflite` in `runtime/yolo-pose-assets` and run the release build from `apps/mobile/android`. The APK installs as **TrackVelio Pose Test** with its own pairing. [Training and verification](../../ml/README.md#robustness-trial)
 
 ```powershell
 $yoloAssets = (Resolve-Path '../../../runtime/yolo-pose-assets').Path
@@ -53,13 +53,13 @@ $server = 'https://trackvelio-production.up.railway.app'
 .\gradlew.bat :app:assembleRelease :app:testDebugUnitTest :app:lintRelease "-Ptrackvelio.yoloPoseDir=$yoloAssets" '-PreactNativeArchitectures=arm64-v8a,x86_64' "-Ptrackvelio.apiUrl=$server" "-Ptrackvelio.controllerUrl=$server"
 ```
 
-Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with Android Build Tools before installing it. Use the existing preview key for an in-place upgrade. The release tag identifies the matching source and includes `yolo11n-pose.pt`, the input to the export script. Keep model files in ignored storage.
+Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with Android Build Tools before installing it. Use the existing preview key for an in-place upgrade. The release tag identifies the matching source and includes `trackvelio-robustness-pose.pt`, the input to the export script. Keep model files in ignored storage.
 
 Pair with the teacher browser and open **Camera Mode**. The **Camera Tools** panel names **YOLO11n Pose**. Tap **Analyze a camera photo** in standby to view the person count, timings and any bib candidates. Use `:app:assembleDebug` when testing the development simulation and offline evidence queue locally.
 
 Google ML Kit provides on-device text recognition for bib candidates. Its terms and privacy policy apply to that SDK, including its use of performance metrics. [ML Kit terms and privacy](https://developers.google.com/ml-kit/terms)
 
-The optimized preview uses the existing preview signing key and installs alongside the regular app. It uses the same FP32 model as the previous debug preview. Physical-device performance, live runner detection and finish-line accuracy require further testing.
+The optimized preview uses the existing preview signing key and installs alongside the regular app. Version 1.0.5 uses the robustness trial's fine-tuned FP32 model. Physical-device performance, live runner detection and finish-line accuracy require further testing.
 
 ## Phone validation
 
