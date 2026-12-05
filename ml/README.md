@@ -65,6 +65,62 @@ The test APK uses the existing photo analysis button and bib OCR. All crops shar
 
 The signed test APK matched the checkpoint counts on all six photos in the Android emulator and returned 17 keypoints for each detection. It read `18` from a separate controlled OCR crop. These checks exercise the installed model and OCR runtime on Android.
 
+## Robustness trial
+
+The robustness trial uses COCO's published person and keypoint annotations. Its training and validation examples come from different image IDs in COCO train2017. Its final test images come from val2017. The selection favors sports, natural occlusion and crowded scenes. The preparation script uses images whose COCO metadata reports CC BY or CC BY-SA and keeps the source links with the manifest. [COCO dataset](https://cocodataset.org/#download)
+
+The test applies the same six conditions to each model. It checks the clean photo, sensor noise, blurred faces, horizontal motion blur, a simulated post or rail, and the combined stress. The training folder contains a clean copy and one of the stress variants for each source image. When an artificial obstacle covers an annotated joint, its training label records that it is hidden. The final test excludes joints hidden by the obstacle from the visible torso metric.
+
+Run the trial from the repository root with the pinned YOLO training and LiteRT export dependencies installed. Put datasets, results and checkpoints in an ignored directory.
+
+```powershell
+$trial = 'D:/TrackVelioPoseLab/robustness'
+$checkpoint = 'D:/TrackVelioPoseLab/models/yolo11n-pose.pt'
+$released = 'D:/TrackVelioPoseLab/yolo-android-assets/yolo11n-pose.tflite'
+
+python ml/pose_robustness_data.py "$trial/annotations_trainval2017.zip" $trial
+yolo pose train model="$checkpoint" data="$trial/data.yaml" project="$trial/training" name=pose-robustness-320 device=cpu epochs=4 imgsz=320 batch=4 workers=0 freeze=10 optimizer=AdamW lr0=0.00025 lrf=0.2 warmup_epochs=0.0 mosaic=0.0 mixup=0.0 close_mosaic=0 translate=0.05 scale=0.10 hsv_h=0.005 hsv_s=0.20 hsv_v=0.15 seed=1483 deterministic=True cache=False plots=False
+$best = "$trial/training/pose-robustness-320/weights/best.pt"
+python ml/export_yolo_pose.py $best --size 320 --format fp32 --direct
+$candidate = "$trial/training/pose-robustness-320/weights/best-litert/best-normalized_float32.tflite"
+python ml/benchmark_pose_robustness.py $trial "$trial/test.json" "$trial/coco-comparison" --model released $released --model tuned $candidate
+```
+
+The comparison runs both LiteRT files with the Android model dimensions, confidence threshold, overlap suppression and detection limit. It reports matched and missed targets at 0.50 box IoU. A visible shoulder or hip is correct if it is confidently predicted within 10% of the person's box diagonal. A missed person contributes missed torso points. CPU inference time is recorded independently of image preparation.
+
+The benchmark also accepts a separate track manifest using the same schema as the generated COCO manifest. Use a scope of `runners_only` when human reviewers have labeled the selected race participants. Unmatched predictions in those photos can include correctly detected spectators and officials. The runner-only report omits precision for that reason.
+
+### Trial results
+
+The CPU trial completed four epochs using 240 training photos and 240 augmented copies. Another 48 source photos were set aside for validation. The final comparison ran 1,038 cases per model across 160 held-out COCO images and 13 separately labeled race-scene photos or frames. The race sample includes seven photos and six frames from two clips. The stress variants of a photo are related observations.
+
+| Condition on the 160 COCO test images | Released person recall | Fine-tuned person recall | Released visible torso accuracy | Fine-tuned visible torso accuracy |
+| --- | --- | --- | --- | --- |
+| Clean | 57.12% | 63.33% | 75.69% | 79.49% |
+| Sensor noise | 55.91% | 61.21% | 73.80% | 76.20% |
+| Blurred faces | 52.88% | 60.76% | 68.47% | 73.65% |
+| Motion blur | 54.09% | 59.09% | 71.97% | 73.50% |
+| Foreground post or rail | 42.27% | 56.67% | 59.57% | 70.39% |
+| Combined stress | 32.12% | 44.09% | 44.45% | 52.68% |
+| All conditions | 49.07% | 57.53% | 66.55% | 71.60% |
+
+Overall person precision was 85.94% for the released model and 89.97% after fine-tuning. The crowded subset contained 70 photos, each with at least four labeled people. Across its six conditions, recall went from 42.53% to 50.71%. Face blurring changed 153 of the 160 test images. The other seven had no labeled visible face points. Threshold calibration on validation tested 0.35 through 0.80. The existing 0.35 cutoff provided the highest fine-tuned recall among cutoffs meeting the released model's validation precision.
+
+| Condition on the race sample | Released matches out of 46 | Fine-tuned matches out of 46 |
+| --- | --- | --- |
+| Clean | 26 | 30 |
+| Sensor noise | 23 | 27 |
+| Blurred faces | 20 | 22 |
+| Motion blur | 29 | 27 |
+| Foreground post or rail | 18 | 25 |
+| Combined stress | 11 | 16 |
+
+The number of matches across the six race conditions increased from 127 of 276 to 147 of 276. Unmatched predictions increased from 130 to 226. That figure includes legitimate detections of spectators, officials and other unlabeled people. The single spectators-only control returned five person detections in the released model and seven in the fine-tuned model on the clean photo. The model's person class covers spectators and runners. Assigning a race result requires the track boundary, direction and crossing logic.
+
+The fine-tuned FP32 export preserved the Android tensor contract and matched its PyTorch checkpoint on eight race photos within the export verifier's tolerances. Its SHA-256 is `19c80e44b6fb2dcfc10c5ad73365ee302d53f29067536bbc2c9edba9b7300bb1`. The v1.0.5 preview packages this model for phone testing. The race sample is small, and the test covers individual frames. Phone performance, live tracking, bib OCR and crossing accuracy need their own measurements. [Fine-tuned preview](https://github.com/nandhancse/Trackvelio/releases/tag/v1.0.5-pose-preview)
+
+The ignored trial folder contains `coco-comparison.csv`, `track-comparison.csv`, `threshold-calibration.json`, the race annotations and source credits. The build and evaluation scripts keep photos and weights outside the tracked repository.
+
 ## Dependencies
 
 | Component | License or terms |
