@@ -30,3 +30,9 @@ The preview mapping is sufficient for the simulated evidence workflow. For real 
 The camera advertises itself through the authorized WebSocket once frames are available. A configured race updates its standby state. An authoritative Start moves it to monitoring and acknowledges the saved command ID. End returns it to standby. An interrupted connection keeps the previously confirmed race available while camera frames are still flowing. On reconnect, the camera reconciles with Django before draining the queue.
 
 The development simulator labels each observation `SIMULATED` and attaches a JPEG from the camera buffer. The app privately keeps the queued file until the backend verifies receipt. Room preserves existing SQLite queue rows, including older images stored as blobs. Newly captured evidence uses private JPEG references and is streamed by the HTTP client. Live video stays on the Android device.
+
+## React Native live finish preview
+
+The pose APK in `apps/mobile` uses VisionCamera's CameraX frame output. It projects the three preview calibration taps into camera coordinates and maps them to each upright analysis image. During a single-finish race, it samples at most one frame every 120 ms and allows one sample in flight. YOLO11n Pose runs on the Android device. The tracker uses reliable shoulder and hip points to estimate when the leading torso edge crosses the marked segment in the selected direction.
+
+The frame just beyond the line supplies the JPEG. The camera saves one review-required observation per race while Camera Mode stays open. It leaves the bib number empty. The existing evidence queue sends the observation and JPEG in separate authenticated requests. The timestamp is estimated from the surrounding sensor timestamps and a server clock sample. Clock uncertainty is unknown for incomparable camera clocks or stale samples. The preview needs physical-device timing validation.

@@ -2,6 +2,8 @@ package com.trackveliomobile
 
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -148,6 +150,40 @@ internal class DeviceModule(private val context: ReactApplicationContext) : Reac
 
     @ReactMethod
     fun checkPose(promise: Promise) = promise.resolve(PoseModel.included(context)?.label)
+
+    @ReactMethod
+    fun usesRealtimeCameraClock(cameraId: String, promise: Promise) {
+        val cameraManager = context.getSystemService(CameraManager::class.java)
+        val realtime = runCatching {
+            cameraManager.getCameraCharacteristics(cameraId).get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        }.getOrDefault(false)
+        promise.resolve(realtime)
+    }
+
+    private fun liveFrame(path: String): File = File(path).canonicalFile.also {
+        require(it.parentFile == context.cacheDir.canonicalFile && it.name.startsWith("nitro_image_") && it.extension == "jpg")
+    }
+
+    @ReactMethod
+    fun inspectLiveCapture(path: String, promise: Promise) {
+        val receivedAtMs = SystemClock.elapsedRealtimeNanos() / 1_000_000.0
+        inference.execute {
+            try {
+                val image = liveFrame(path)
+                val engine = pose ?: PoseEngine(context).also { pose = it }
+                promise.resolve(engine.inspectLive(image).put("received_at_ms", receivedAtMs).toString())
+            } catch (_: Exception) {
+                promise.reject("pose", "Could not analyze a live camera frame.")
+            }
+        }
+    }
+
+    @ReactMethod
+    fun discardLiveCapture(path: String, promise: Promise) = storage(promise) {
+        liveFrame(path).delete()
+        null
+    }
 
     @ReactMethod
     fun inspectCapture(imagePath: String, promise: Promise) {

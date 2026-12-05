@@ -59,7 +59,16 @@ Pair with the teacher browser and open **Camera Mode**. The **Camera Tools** pan
 
 Google ML Kit provides on-device text recognition for bib candidates. Its terms and privacy policy apply to that SDK, including its use of performance metrics. [ML Kit terms and privacy](https://developers.google.com/ml-kit/terms)
 
-The optimized preview uses the existing preview signing key and installs alongside the regular app. Version 1.0.5 uses the robustness trial's fine-tuned FP32 model. Physical-device performance, live runner detection and finish-line accuracy require further testing.
+The pose preview uses the existing preview signing key and installs alongside the regular app. It bundles the robustness trial's fine-tuned FP32 model.
+
+### First live finish test
+
+1. Mount the camera phone in landscape beside the finish line. Frame the runner's shoulders and hips on both sides of the finish.
+2. In **Camera Mode**, pair the teacher dashboard. Choose **Mark boundary**, tap the two ends of the projected finish line at torso height, tap the side the runner approaches from, then choose **Confirm boundary**. Confirm again if you move the camera.
+3. Wait for the camera to show as online on the dashboard, select a **Sprint**, and press **Start Race**. Check the live person count beneath the preview, then have one runner cross from the marked side. No bib is required.
+4. Look for **Finish saved** on the phone and an **Unknown** observation with a snapshot on the dashboard. Wait for the snapshot before pressing **End Race**.
+
+Version 1.0.6-finish-preview saves the first eligible crossing per race while Camera Mode stays open. The saved snapshot comes from the analysis frame just after the estimated crossing. The preview uses a sampled camera stream and server clock estimate, with unknown uncertainty when a camera lacks a comparable clock. Results require review. Physical-phone accuracy, multiple runners, and lap counting with live pose need separate validation.
 
 ## Phone validation
 
@@ -90,6 +99,8 @@ node apps/mobile/tests/android-smoke.cjs
 For the signed release smoke test on a disposable emulator, use `https://trackvelio-production.up.railway.app` as `TRACKVELIO_ANDROID_TEST_WEB`. For the YOLO edition, set `TRACKVELIO_ANDROID_TEST_PACKAGE` to `com.trackveliomobile.pose`. This exercises live pairing, the preview, manual photo analysis when enabled, and the Start and End acknowledgments using a fresh test session.
 
 To test bib reading, start that emulator with a licensed fixture photo as its rear camera source using `-camera-back imagefile:<absolute path>`. Set `TRACKVELIO_ANDROID_TEST_EXPECTED_BIB` to the digits clearly visible on a person's chest. The smoke test then requires that reading from the camera photo.
+
+For the live finish preview, use `-camera-back videofile:<absolute path>` with a left-to-right replay that shows the shoulders and hips on both sides of the line in the emulator preview. Set `TRACKVELIO_ANDROID_TEST_FINISH` to `both` to exercise the same replay with each approach direction. The forward leg expects one private JPEG on the dashboard. The reverse leg expects zero crossing observations.
 
 ### Evidence retention
 

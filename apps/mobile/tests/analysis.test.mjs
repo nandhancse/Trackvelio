@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { calibrate, CrossingGate, observeTorso } from '../src/analysis/geometry.ts'
 import { BibVotes, RunnerTracker } from '../src/analysis/tracking.ts'
+
+const metroImports = registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('/analysis/liveFinish.ts') && ['./geometry', './tracking'].includes(specifier)) {
+      return next(specifier + '.ts', context)
+    }
+    return next(specifier, context)
+  },
+})
+const { LiveFinish, crossingClock, uprightPoint } = await import('../src/analysis/liveFinish.ts')
+metroImports.deregister()
 
 const boundary = calibrate({ x: 0.5, y: 0.1 }, { x: 0.5, y: 0.9 }, { x: 0.25, y: 0.5 })
 const torso = x => [0.35, 0.4, 0.5, 0.55].map((y, i) => ({ x: x - i * 0.003, y, confidence: 0.9 }))
@@ -48,4 +60,31 @@ test('bib votes retain leading zeroes and keep uncertain identities unknown', ()
   assert.equal(votes.number(), '018')
   votes.add('019')
   assert.equal(votes.number(), null)
+})
+
+test('live pose tracking emits one forward crossing without a bib and ignores reverse travel', () => {
+  const marks = [{ x: 0.5, y: 0.1 }, { x: 0.5, y: 0.9 }, { x: 0.25, y: 0.5 }]
+  const samples = [0.39, 0.44, 0.49, 0.54, 0.59, 0.64]
+  const startNs = 8_000_000_000
+  const stepNs = 125_000_000
+  const replay = positions => {
+    const finish = new LiveFinish()
+    return positions.flatMap((x, i) => finish.observe([
+      { box: [x - 0.12, 0.18, x + 0.12, 0.84], torso: torso(x), score: 0.9 },
+    ], marks, startNs + i * stepNs))
+  }
+  const crossings = replay(samples)
+  assert.equal(crossings.length, 1)
+  assert.ok(crossings[0].atNs > startNs + 2 * stepNs)
+  assert.ok(crossings[0].atNs < startNs + 3 * stepNs)
+  assert.deepEqual(replay(samples.toReversed()), [])
+})
+
+test('live analysis transforms frame points and uses an explicit clock uncertainty', () => {
+  assert.deepEqual(uprightPoint({ x: 48, y: 144 }, 192, 288, 'right', false), { x: 0.5, y: 0.25 })
+  assert.deepEqual(uprightPoint({ x: 48, y: 72 }, 192, 288, 'left', true), { x: 0.75, y: 0.75 })
+  const sample = { sampledAtMs: 32_000, utcMs: 1_700_000_000_000, roundTripMs: 80 }
+  assert.deepEqual(crossingClock(sample, 32_250, 25_000_000, true),
+    { utcMs: 1_700_000_000_250, uncertaintyMs: 66 })
+  assert.equal(crossingClock(sample, 32_250, 25_000_000, false).uncertaintyMs, null)
 })

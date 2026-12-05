@@ -9,6 +9,7 @@ const serial = process.env.TRACKVELIO_ANDROID_TEST_SERIAL
 const base = process.env.TRACKVELIO_ANDROID_TEST_WEB
 const configuredAddress = process.env.TRACKVELIO_ANDROID_TEST_SERVER
 const expectedBib = process.env.TRACKVELIO_ANDROID_TEST_EXPECTED_BIB
+const replay = process.env.TRACKVELIO_ANDROID_TEST_FINISH
 const hostedRelease = base === 'https://trackvelio-production.up.railway.app'
 if (!/^emulator-[0-9]+$/.test(serial || '') || (!hostedRelease && !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || ''))) {
   throw Error('Set TRACKVELIO_ANDROID_TEST_SERIAL and TRACKVELIO_ANDROID_TEST_WEB for a disposable emulator.')
@@ -17,6 +18,9 @@ if (configuredAddress && !/^http:\/\/10\.0\.2\.2:\d+$/.test(configuredAddress)) 
   throw Error('Use the emulator host alias for TRACKVELIO_ANDROID_TEST_SERVER.')
 }
 if (expectedBib && !/^\d{1,4}$/.test(expectedBib)) throw Error('The test bib must contain up to four digits.')
+if (replay && (!hostedRelease || !['forward', 'reverse', 'both'].includes(replay))) {
+  throw Error('Use forward, reverse or both for a hosted finish replay.')
+}
 const adbBin = process.env.ANDROID_HOME ? resolve(process.env.ANDROID_HOME, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb'
 const adb = (...args) => execFileSync(adbBin, ['-s', serial, ...args], { windowsHide: true, timeout: 60000, encoding: 'utf8' })
 const app = process.env.TRACKVELIO_ANDROID_TEST_PACKAGE || 'com.trackveliomobile'
@@ -48,6 +52,11 @@ function findControl(matches, label, direction) {
   return until(() => {
     const ui = nodes()
     const item = ui.find(matches)
+    if (!item && ui.some(node => node.text === "System UI isn't responding")) {
+      const wait = ui.find(node => node.text === 'Wait' && node.clickable === 'true')
+      if (wait) tapNode(wait)
+      return null
+    }
     if (item || !direction || !ui.length) return item
     const [, , width, height] = (ui[0].bounds.match(/\d+/g) || []).map(Number)
     const x = Math.round(width * 0.69)
@@ -64,6 +73,23 @@ function tapNode(target) {
   adb('shell', 'input', 'tap', String(Math.round((l + r) / 2)), String(Math.round((t + b) / 2)))
 }
 
+async function markReplayBoundary(approachX, existing = false) {
+  await tap(existing ? 'Recalibrate' : 'Mark boundary', existing ? 'up' : 'down')
+  const screen = await findControl(node => !!node.bounds, 'Android landscape screen')
+  const [, , screenWidth, screenHeight] = screen.bounds.match(/\d+/g).map(Number)
+  const x = String(Math.round(screenWidth * 0.72))
+  adb('shell', 'input', 'swipe', x, String(Math.round(screenHeight * 0.78)), x,
+    String(Math.round(screenHeight * 0.59)), '480')
+  const preview = await findControl(node => node['content-desc'] === 'Position finish boundary in the camera preview',
+    'finish boundary preview')
+  const [left, top, right, bottom] = preview.bounds.match(/\d+/g).map(Number)
+  for (const [fraction, y] of [[0.5, 0.08], [0.5, 0.96], [approachX, 0.5]]) {
+    adb('shell', 'input', 'tap', String(Math.round(left + (right - left) * fraction)),
+      String(Math.round(top + (bottom - top) * y)))
+  }
+  await tap('Confirm boundary', 'down')
+}
+
 async function tap(label, direction) {
   const target = await findControl(node => node.clickable === 'true' && node.enabled === 'true' && [node.text, node['content-desc']]
     .some(value => value?.toLowerCase() === label.toLowerCase()), label, direction)
@@ -72,27 +98,40 @@ async function tap(label, direction) {
 
 async function main() {
   adb('shell', 'am', 'start', '-W', '-n', app + '/com.trackveliomobile.MainActivity')
-  await tap('Teacher Dashboard')
-  if (configuredAddress) {
-    await findControl(item => item.text?.startsWith('Could not reach the dashboard.'), 'dashboard recovery screen')
-    await tap('Server Settings')
-    tapNode(await findControl(item => item.class === 'android.widget.EditText', 'dashboard address input'))
-    adb('shell', 'input', 'text', configuredAddress)
-    await tap('Save and connect', 'down')
-  }
-  await findControl(item => [item.text, item['content-desc']].some(value => value === 'Type Code'),
-    'teacher pairing page')
-  console.log('The Android Teacher Dashboard opened the existing pairing page.')
-  if (configuredAddress) {
-    adb('shell', 'am', 'force-stop', app)
-    adb('shell', 'am', 'start', '-W', '-n', app + '/com.trackveliomobile.MainActivity')
+  if (!replay) {
     await tap('Teacher Dashboard')
-    await findControl(item => item.text === 'Type Code' || item['content-desc'] === 'Type Code', 'saved dashboard address')
-    console.log('Server Settings recovered from unreachable localhost and survived an app restart.')
+    if (configuredAddress) {
+      await findControl(item => item.text?.startsWith('Could not reach the dashboard.'), 'dashboard recovery screen')
+      await tap('Server Settings')
+      tapNode(await findControl(item => item.class === 'android.widget.EditText', 'dashboard address input'))
+      adb('shell', 'input', 'text', configuredAddress)
+      await tap('Save and connect', 'down')
+    }
+    await findControl(item => [item.text, item['content-desc']].some(value => value === 'Type Code'),
+      'teacher pairing page')
+    console.log('The Android Teacher Dashboard opened the existing pairing page.')
+    if (configuredAddress) {
+      adb('shell', 'am', 'force-stop', app)
+      adb('shell', 'am', 'start', '-W', '-n', app + '/com.trackveliomobile.MainActivity')
+      await tap('Teacher Dashboard')
+      await findControl(item => item.text === 'Type Code' || item['content-desc'] === 'Type Code', 'saved dashboard address')
+      console.log('Server Settings recovered from unreachable localhost and survived an app restart.')
+    }
+    await tap('Back')
   }
-  await tap('Back')
   await tap('Camera Mode')
-  const code = await until(() => nodes().find(item => /^[0-9]{6}$/.test(item.text))?.text, 'Android did not show the pairing code')
+  let retriedCode = false
+  const code = await until(() => {
+    const ui = nodes()
+    const codeNode = ui.find(item => /^[0-9]{6}$/.test(item.text))
+    const retry = ui.find(item => item.clickable === 'true' &&
+      [item.text, item['content-desc']].includes('Create pairing code'))
+    if (!codeNode && retry && !retriedCode) {
+      retriedCode = true
+      tapNode(retry)
+    }
+    return codeNode?.text
+  }, 'Android did not show the pairing code')
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu'] })
   try {
     const teacher = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
@@ -124,6 +163,7 @@ async function main() {
     assert.ok(grant.controller_token)
     await tap('Allow camera access')
     await tap('While using the app')
+    if (replay) await markReplayBoundary(replay === 'reverse' ? 0.8 : 0.2)
     await button('1 camera online').waitFor({ timeout: 40000 })
     console.log('Android paired and delivered frames using its rear camera.')
     await button('1 camera online').click()
@@ -148,11 +188,24 @@ async function main() {
     }
     if (hostedRelease) {
       assert.ok(nodes().every(item => !/Development simulation|Queue simulated crossing/.test(item.text)))
-      await button('Start Race').click()
-      await checkAcknowledgments(teacher, grant, 'current_race', 'start_status', 1)
-      await button('End Race').click()
-      await teacher.getByRole('heading', { name: 'Race results', exact: true }).waitFor()
-      await checkAcknowledgments(teacher, grant, 'latest_ended_race', 'end_status', 1)
+      const runRace = async direction => {
+        await button('Start Race').click()
+        try {
+          const race = await checkAcknowledgments(teacher, grant, 'current_race', 'start_status', 1)
+          if (direction) await checkLiveFinish(teacher, grant, race, direction)
+        } finally {
+          await button('End Race').click()
+          await teacher.getByRole('heading', { name: 'Race results', exact: true }).waitFor()
+          await checkAcknowledgments(teacher, grant, 'latest_ended_race', 'end_status', 1)
+        }
+      }
+      await runRace(replay === 'both' ? 'forward' : replay)
+      if (replay === 'both') {
+        await button('Back to dashboard').click()
+        await markReplayBoundary(0.8, true)
+        await button('1 camera online').waitFor()
+        await runRace('reverse')
+      }
       await button('1 camera online').waitFor()
       console.log('Release camera acknowledged Start and End on Railway and stayed paired.')
       return
@@ -225,12 +278,44 @@ async function main() {
 }
 
 async function checkAcknowledgments(teacher, grant, field, status, expected) {
-  await until(async () => {
+  return until(async () => {
     const response = await teacher.request.get(base + '/api/races/sessions/' + grant.session_id + '/current/',
       { headers: { Authorization: 'Bearer ' + grant.controller_token } })
     const race = (await response.json())[field]
-    return race?.participants.length === expected && race.participants.every(item => item[status] === 'acknowledged')
+    return race?.participants.length === expected && race.participants.every(item => item[status] === 'acknowledged') ? race : null
   }, 'Android did not acknowledge ' + status, 30000)
+}
+
+async function checkLiveFinish(teacher, grant, race, direction) {
+  const url = base + '/api/results/sessions/' + grant.session_id + '/races/' + race.id + '/crossings/'
+  const auth = { headers: { Authorization: 'Bearer ' + grant.controller_token } }
+  const crossings = async () => {
+    const response = await teacher.request.get(url, auth)
+    assert.ok(response.ok(), 'Teacher could not retrieve the race crossings')
+    return response.json()
+  }
+  if (direction === 'reverse') {
+    await findControl(item => item.text === '1 person detected in the live frame.', 'live pose count', 'down')
+    await sleep(22000)
+    assert.deepEqual(await crossings(), [], 'Reverse travel should not create a crossing')
+    console.log('The reverse replay generated zero crossing observations.')
+    return
+  }
+  const event = await until(async () => {
+    const rows = await crossings()
+    assert.ok(rows.length <= 1, 'Live preview recorded more than one crossing')
+    return rows.find(row => row.snapshot_available)
+  }, 'The teacher did not receive a live crossing with a photograph', 45000)
+  assert.equal(event.source, 'CAMERA_AI')
+  assert.equal(event.chest_number, null)
+  assert.equal(event.review_required, true)
+  await teacher.getByRole('button', { name: /Enlarge photograph for unknown runner/i }).first().waitFor()
+  const photo = await teacher.request.get(url + event.id + '/snapshot/', auth)
+  assert.ok(photo.ok(), 'Teacher could not retrieve the live crossing photograph')
+  assert.deepEqual([...((await photo.body()).subarray(0, 2))], [255, 216])
+  await sleep(10000)
+  assert.equal((await crossings()).length, 1)
+  console.log('The forward replay delivered one review-required Unknown crossing with a JPEG, including after another replay.')
 }
 
 main().catch(error => { console.error(error.message); process.exitCode = 1 })

@@ -4,6 +4,7 @@ import { Camera, CommonResolutions, useCameraDevice, useCameraPermission, useFra
   usePhotoOutput, type CameraRef } from 'react-native-vision-camera'
 import { createSynchronizable, scheduleOnRN } from 'react-native-worklets'
 import type { Calibration, Point } from '../analysis/geometry'
+import type { ClockSample, Marks } from '../analysis/liveFinish'
 import { CalibrationControls, CalibrationOverlay } from '../calibration/FinishBoundary'
 import { Button, Copy, Heading, Label, Panel, ink, styles } from '../components/ui'
 import { activeRace } from '../services/api'
@@ -11,9 +12,9 @@ import { device, siteAddress, type Server } from '../services/device'
 import { scopeFor, syncEvidence } from '../services/outbox'
 import type { CameraSession } from '../services/protocol'
 import { useRaceConnection } from '../services/useRaceConnection'
+import { useFinishDetection } from './useFinishDetection'
 
 type Sample = { fps: number; width: number; height: number; estimatedGaps: number }
-type Clock = { raceId: string; sampledAtMs: number; utcMs: number; roundTripMs: number }
 type Inspection = { people: { possible_number?: string }[]; inference_ms: number; decode_ocr_ms: number }
 
 export function LiveCamera({ server, camera, revoked }: { server: Server; camera: CameraSession; revoked: () => void }) {
@@ -29,25 +30,37 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
   const [busy, setBusy] = useState<'analysis' | 'evidence' | null>(null)
   const [offline, setOffline] = useState(false)
   const [evidence, setEvidence] = useState({ pending: 0, failed: 0 })
-  const [poseModel, setPoseModel] = useState<string | null>(null)
+  const [poseModel, setPoseModel] = useState<string | null>()
   const [inspection, setInspection] = useState<Inspection>()
   const [analysisError, setAnalysisError] = useState('')
   const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 })
   const [calibrating, setCalibrating] = useState(false)
   const [draft, setDraft] = useState<Point[]>([])
   const [boundary, setBoundary] = useState<Calibration | null>(null)
+  const [sensorMarks, setSensorMarks] = useState<Marks | null>(null)
   const [generation, restart] = useState(0)
-  const clock = useRef<Clock | null>(null)
+  const [clock, setClock] = useState<ClockSample | null>(null)
+  const [realtimeClock, setRealtimeClock] = useState(false)
   const scope = scopeFor(camera, siteAddress(server.apiUrl).origin)
   const active = currentAppState === 'active' && hasPermission
-  const link = useRaceConnection(server, camera, active && previewReady && !!sample && !offline, evidence)
+  const livePose = poseModel === 'YOLO11n Pose'
+  const ready = active && previewReady && !!sample && !offline && poseModel !== undefined &&
+    (!livePose || (!!sensorMarks && !!clock && !calibrating))
+  const link = useRaceConnection(server, camera, ready, evidence)
   const monitoring = link.race?.status === 'running' && active && previewReady && !link.revoked
   const requestedRate = prefer60 && cameraDevice?.supportsFPS(60) ? 60 : 30
   const boundaryPoints = calibrating ? draft : boundary ? [boundary.start, boundary.end, boundary.approach] : []
+  const { captureFrame: captureFinishFrame, people: livePeople } = useFinishDetection({
+    race: livePose && monitoring && link.race?.race_type === 'single' ? link.race : null,
+    marks: sensorMarks, clock, realtime: realtimeClock, online: link.online && !offline,
+    scope, deviceId: camera.device.device_id,
+  }, setEvidence, setMessage)
 
   const counters = useMemo(() => createSynchronizable({ first: 0, last: 0, frames: 0, gaps: 0 }), [])
   const frames = useFrameOutput({
     targetResolution: CommonResolutions.FHD_16_9, pixelFormat: 'yuv', dropFramesWhileBusy: true,
+    // Let CameraX rotate the buffer and its sensor matrix together before pose analysis.
+    enablePhysicalBufferRotation: livePose,
     onFrame(frame) {
       'worklet'
       try {
@@ -61,6 +74,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
             width: frame.width, height: frame.height, estimatedGaps: gaps })
           counters.setBlocking({ first: now, last: now, frames: 0, gaps: 0 })
         } else counters.setBlocking({ ...count, last: now, frames: count.frames + 1, gaps })
+        captureFinishFrame(frame)
       } finally {
         frame.dispose()
       }
@@ -77,9 +91,16 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
   }, [])
   useEffect(() => {
     let mounted = true
-    void device.checkPose().then(model => { if (mounted) setPoseModel(model) }, () => {})
+    void device.checkPose().then(model => { if (mounted) setPoseModel(model) }, () => { if (mounted) setPoseModel(null) })
     return () => { mounted = false }
   }, [])
+  useEffect(() => {
+    let mounted = true
+    if (cameraDevice) void device.usesRealtimeCameraClock(cameraDevice.id).then(value => {
+      if (mounted) setRealtimeClock(value)
+    }, () => {})
+    return () => { mounted = false }
+  }, [cameraDevice])
   useEffect(() => {
     device.setCameraWindow(true, monitoring)
   }, [monitoring])
@@ -127,8 +148,7 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
   }, [server, camera, scope, link.online, offline])
 
   useEffect(() => {
-    const raceId = link.race?.id
-    if (!device.debug || !link.online || !raceId) return
+    if (!active || !previewReady || offline || (!livePose && !device.debug)) return
     let valid = true
     let timer: ReturnType<typeof setTimeout>
     async function calibrateClock() {
@@ -137,11 +157,10 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
         const state = await activeRace(server, camera)
         const finished = await device.sampleClock()
         const utcMs = Date.parse(state.server_time)
-        if (valid && raceId && state.current_race?.id === raceId && Number.isFinite(utcMs)) {
-          const candidate = { raceId, sampledAtMs: (began + finished) / 2, utcMs, roundTripMs: finished - began }
-          const prior = clock.current
-          if (!prior || prior.raceId !== raceId || candidate.roundTripMs < prior.roundTripMs ||
-              finished - prior.sampledAtMs > 60000) clock.current = candidate
+        if (valid && Number.isFinite(utcMs)) {
+          const candidate = { sampledAtMs: (began + finished) / 2, utcMs, roundTripMs: finished - began }
+          setClock(previous => !previous || candidate.roundTripMs < previous.roundTripMs ||
+            finished - previous.sampledAtMs > 20_000 ? candidate : previous)
         }
       } finally {
         if (valid) timer = setTimeout(() => { void calibrateClock().catch(() => {}) }, 8000)
@@ -149,12 +168,28 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
     }
     void calibrateClock().catch(() => {})
     return () => { valid = false; clearTimeout(timer) }
-  }, [server, camera, link.online, link.race?.id])
+  }, [server, camera, active, previewReady, livePose, offline])
+
+  function confirmBoundary(value: Calibration) {
+    try {
+      const preview = cameraRef.current
+      if (!preview) throw new Error()
+      const convert = (point: Point) => preview.convertViewPointToCameraPoint({
+        x: point.x * previewSize.width, y: point.y * previewSize.height,
+      })
+      setSensorMarks([convert(value.start), convert(value.end), convert(value.approach)])
+      setBoundary(value)
+      setCalibrating(false)
+      setMessage('')
+    } catch {
+      setMessage('Wait for the camera preview, then confirm the boundary again.')
+    }
+  }
 
   async function saveTestPhoto() {
     const race = link.race
-    const anchor = clock.current
-    if (busy || !monitoring || !race || anchor?.raceId !== race.id) {
+    const anchor = clock
+    if (busy || !monitoring || !race || !anchor) {
       setMessage('Wait for a running race and a server clock sample.')
       return
     }
@@ -210,10 +245,14 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
         }} />}
       <View style={live.preview} onLayout={event => {
         const { width, height } = event.nativeEvent.layout
-        setPreviewSize(previous => previous.width === width && previous.height === height ? previous : { width, height })
+        if (previewSize.width === width && previewSize.height === height) return
+        setPreviewSize({ width, height })
+        setSensorMarks(null)
+        setBoundary(null)
+        setDraft([])
       }}>
         {hasPermission && cameraDevice && <Camera key={generation} ref={cameraRef} style={StyleSheet.absoluteFill}
-          device={cameraDevice} isActive={active} outputs={outputs} constraints={constraints}
+          device={cameraDevice} isActive={active} outputs={outputs} constraints={constraints} orientationSource="interface"
           onPreviewStarted={() => setPreviewReady(true)} onPreviewStopped={() => setPreviewReady(false)}
           onSessionConfigSelected={config => setSelectedRate(config.selectedFPS)}
           onError={() => {
@@ -227,12 +266,16 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
       </View>
       {hasPermission && !cameraDevice && <Copy>The rear camera is unavailable.</Copy>}
       <Copy>Paired · {offline ? 'Offline test' : link.status}</Copy>
+      {livePose && previewReady && !sensorMarks && <Copy>Mark and confirm the finish line before starting the race.</Copy>}
+      {livePose && sensorMarks && !clock && <Copy>Synchronizing the race clock…</Copy>}
+      {livePose && monitoring && link.race?.race_type === 'laps' && <Copy>Live finish detection is available for single-finish races.</Copy>}
       {!!link.race && <Copy>{link.race.distance_m} m · {link.race.race_type === 'laps' ? 'Lap race' : 'Single finish'}</Copy>}
+      {livePeople !== undefined && <Copy>{livePeople} {livePeople === 1 ? 'person' : 'people'} detected in the live frame.</Copy>}
     </View>
     <View style={live.right}>
       {previewReady && !monitoring && <CalibrationControls points={boundaryPoints} editing={calibrating}
         setEditing={() => { setDraft([]); setCalibrating(true) }} reset={() => setDraft([])}
-        confirm={value => { setBoundary(value); setCalibrating(false) }} />}
+          confirm={confirmBoundary} />}
       {previewReady && cameraDevice?.supportsFocusMetering && <Button title="Focus and lock center" onPress={() => {
         void cameraRef.current?.focusTo({ x: previewSize.width / 2, y: previewSize.height / 2 },
           { modes: ['AF'], adaptiveness: 'locked', autoResetAfter: null })
@@ -265,7 +308,8 @@ export function LiveCamera({ server, camera, revoked }: { server: Server; camera
               person.possible_number ?? 'Unknown').join(', ') || 'None'}.</Copy>}
         </View>
         <Button disabled={monitoring} title={prefer60 ? 'Prefer 30 FPS' : 'Prefer 60 FPS'} onPress={() => {
-          setPreviewReady(false); setSample(undefined); setPrefer60(value => !value); restart(value => value + 1)
+          setPreviewReady(false); setSample(undefined); setSensorMarks(null); setBoundary(null); setDraft([])
+          setPrefer60(value => !value); restart(value => value + 1)
         }} />
         {device.debug && <>
           <Label>Development simulation</Label>

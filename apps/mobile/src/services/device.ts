@@ -23,6 +23,9 @@ export const device = NativeModules.TrackVelioDevice as {
   retryFailedEvidence(scope: string): Promise<void>
   checkPose(): Promise<string | null>
   inspectCapture(imagePath: string): Promise<string>
+  inspectLiveCapture(imagePath: string): Promise<string>
+  discardLiveCapture(imagePath: string): Promise<void>
+  usesRealtimeCameraClock(cameraId: string): Promise<boolean>
 }
 
 export function siteAddress(value: string): URL {

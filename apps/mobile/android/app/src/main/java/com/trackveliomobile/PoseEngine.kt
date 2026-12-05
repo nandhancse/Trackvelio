@@ -94,7 +94,11 @@ internal class PoseEngine(context: Context) : AutoCloseable {
         }
     }
 
-    fun inspect(file: File): JSONObject {
+    fun inspect(file: File): JSONObject = inspect(file, recognizeBibs = true)
+
+    fun inspectLive(file: File): JSONObject = inspect(file, recognizeBibs = false)
+
+    private fun inspect(file: File, recognizeBibs: Boolean): JSONObject {
         val image = uprightImage(file)
         try {
             val mark = SystemClock.elapsedRealtimeNanos()
@@ -134,13 +138,21 @@ internal class PoseEngine(context: Context) : AutoCloseable {
             }
             val ocrDeadline = SystemClock.elapsedRealtime() + 8_000
             for (person in detections) {
-                val crop = chestCrop(person.points, person.box, image.width, image.height)
-                val candidate = crop?.let { recognize(image, it, ocrDeadline - SystemClock.elapsedRealtime()) }
-                people.put(JSONObject()
+                val entry = JSONObject()
                     .put("score", person.score)
                     .put("box", JSONArray(person.box.toList()))
-                    .put("points", JSONArray(person.points.map { JSONArray(listOf(it.x, it.y, it.score)) }))
-                    .put("possible_number", candidate ?: JSONObject.NULL))
+                if (recognizeBibs) {
+                    val crop = chestCrop(person.points, person.box, image.width, image.height)
+                    val candidate = crop?.let { recognize(image, it, ocrDeadline - SystemClock.elapsedRealtime()) }
+                    entry.put("points", JSONArray(person.points.map { JSONArray(listOf(it.x, it.y, it.score)) }))
+                        .put("possible_number", candidate ?: JSONObject.NULL)
+                } else {
+                    entry.put("torso", JSONArray(listOf(5, 6, 11, 12).map { index ->
+                        val point = person.points[index]
+                        JSONObject().put("x", point.x).put("y", point.y).put("confidence", point.score)
+                    }))
+                }
+                people.put(entry)
             }
             val done = SystemClock.elapsedRealtimeNanos()
             return JSONObject().put("model", kind.label).put("people", people).put("preprocess_ms", (inferenceStarted - mark) / 1e6)
